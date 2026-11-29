@@ -1,17 +1,10 @@
 from __future__ import annotations
 
-import os
-import re
 import shutil
 from pathlib import Path
 from typing import Any, Iterable
 
-
-_MOUNT_ESCAPE = re.compile(r"\\([0-7]{3})")
-
-
-def _decode_mount_path(value: str) -> str:
-    return _MOUNT_ESCAPE.sub(lambda match: chr(int(match.group(1), 8)), value)
+from app.repository_io import kernel_mounts, lexical_path, nfs_mount, probe_nfs
 
 
 def effective_storage_guard(repository: Any, settings: Any) -> tuple[bool, int, str]:
@@ -40,12 +33,17 @@ def effective_storage_guard(repository: Any, settings: Any) -> tuple[bool, int, 
 
 def storage_usage(path: str | Path) -> dict[str, int | float]:
     target = Path(path)
-    usage = shutil.disk_usage(target)
-    percent = usage.used * 100 / usage.total if usage.total else 100.0
+    mount = nfs_mount(target)
+    if mount:
+        total, used, free, _present = probe_nfs(target, mount)
+    else:
+        usage = shutil.disk_usage(target)
+        total, used, free = usage.total, usage.used, usage.free
+    percent = used * 100 / total if total else 100.0
     return {
-        "total": int(usage.total),
-        "used": int(usage.used),
-        "free": int(usage.free),
+        "total": int(total),
+        "used": int(used),
+        "free": int(free),
         "percent": round(percent, 1),
     }
 
@@ -68,36 +66,9 @@ def repository_storage_status(repository: Any, settings: Any) -> dict[str, Any] 
 
 def mounted_filesystems_below(root: str | Path, mountinfo_path: str | Path = "/proc/self/mountinfo") -> list[Path]:
     """Return the repository root and every mount point visible below it."""
-    root_path = Path(root).resolve()
-    mounts: set[Path] = {root_path}
-    try:
-        lines = Path(mountinfo_path).read_text(encoding="utf-8", errors="replace").splitlines()
-    except OSError:
-        lines = []
-    for line in lines:
-        before_separator = line.split(" - ", 1)[0].split()
-        if len(before_separator) < 5:
-            continue
-        try:
-            mount_path = Path(_decode_mount_path(before_separator[4])).resolve()
-        except (OSError, ValueError):
-            continue
-        if mount_path == root_path or root_path in mount_path.parents:
-            mounts.add(mount_path)
-
-    # Some container/runtime combinations do not expose nested bind mounts as
-    # separate mountinfo rows. Direct children with a different device still
-    # identify independently mounted repository filesystems.
-    try:
-        root_device = root_path.stat().st_dev
-        for child in root_path.iterdir():
-            try:
-                if child.is_dir() and (os.path.ismount(child) or child.stat().st_dev != root_device):
-                    mounts.add(child.resolve())
-            except OSError:
-                continue
-    except OSError:
-        pass
+    root_path = lexical_path(root)
+    mounts = {root_path}
+    mounts.update(mount.path for mount in kernel_mounts(mountinfo_path) if root_path in mount.path.parents)
     return sorted(mounts, key=lambda item: (len(item.parts), str(item)))
 
 
@@ -114,10 +85,7 @@ def repository_mount_path(
     """Return the most specific visible mount that contains a repository path."""
     if not storage_path:
         return None
-    try:
-        resolved = Path(storage_path).resolve(strict=False)
-    except (OSError, RuntimeError):
-        resolved = Path(storage_path)
+    resolved = lexical_path(storage_path)
     available = list(mounts) if mounts is not None else mounted_filesystems_below(root, mountinfo_path)
     return _matching_mount(resolved, available)
 
@@ -148,10 +116,7 @@ def repository_storage_filesystems(
         storage_path = getattr(repository, "storage_path", None)
         if not storage_path:
             continue
-        try:
-            resolved = Path(storage_path).resolve()
-        except OSError:
-            resolved = Path(storage_path)
+        resolved = lexical_path(storage_path)
         mount = _matching_mount(resolved, rows)
         if mount is None:
             try:

@@ -1,0 +1,131 @@
+from __future__ import annotations
+
+import asyncio
+import io
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+from app import repository_io, service, storage_guard
+from app.runner import Command, execute
+
+
+def test_mount_discovery_never_opens_repository_paths(tmp_path, monkeypatch):
+    root = tmp_path / "repositories"
+    child = root / "NAS share"
+    mountinfo = tmp_path / "mountinfo"
+    escaped = str(child).replace(" ", r"\040")
+    mountinfo.write_text(
+        f"10 1 0:1 / {root} rw - ext4 /dev/test rw\n"
+        f"11 10 0:2 / {escaped} rw - nfs4 test:/backups rw\n"
+    )
+
+    def unexpected_io(*_args, **_kwargs):
+        pytest.fail("Mount discovery touched a repository path")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(Path, "resolve", unexpected_io)
+        patch.setattr(Path, "iterdir", unexpected_io)
+        mounts = storage_guard.mounted_filesystems_below(root, mountinfo)
+        match = storage_guard.repository_mount_path(child / "repo", root, mounts=mounts)
+    assert mounts == [root, child]
+    assert match == child
+
+
+def test_timed_out_probe_does_not_spawn_replacements_or_block_other_mount(monkeypatch):
+    class Child:
+        def __init__(self, stalled):
+            self.stalled = stalled
+            self.returncode = None
+            self.stdout = io.BytesIO()
+            self.killed = False
+
+        def communicate(self, timeout):
+            if self.stalled:
+                raise subprocess.TimeoutExpired("metadata-probe", timeout)
+            self.returncode = 0
+            return b"[100, 25, 75, true]", None
+
+        def kill(self):
+            self.killed = True
+
+        def poll(self):
+            return self.returncode
+
+    started = []
+
+    def spawn(_arguments, **_kwargs):
+        child = Child(not started)
+        started.append(child)
+        return child
+
+    monkeypatch.setattr(repository_io, "_probes", {})
+    monkeypatch.setattr(repository_io.subprocess, "Popen", spawn)
+    a = repository_io.Mount("11", Path("/repositories/a"), "nfs4", "test:/a")
+    b = repository_io.Mount("12", Path("/repositories/b"), "nfs4", "test:/b")
+    with pytest.raises(TimeoutError):
+        repository_io.probe_nfs(a.path, a)
+    with pytest.raises(TimeoutError):
+        repository_io.probe_nfs(a.path / "different-repo", a)
+    assert len(started) == 1 and started[0].killed
+    assert repository_io.probe_nfs(b.path, b) == (100, 25, 75, True)
+    started[0].returncode = -9
+    assert repository_io.probe_nfs(a.path, a) == (100, 25, 75, True)
+
+
+def test_nfs_repository_check_does_not_probe_replacement_mount(monkeypatch):
+    mount = repository_io.Mount("11", Path("/repositories/a"), "nfs4", "test:/a")
+    monkeypatch.setattr(repository_io, "nfs_mount", lambda _path: None)
+    monkeypatch.setattr(repository_io, "probe_nfs", lambda *_args: pytest.fail("probed replacement"))
+    with pytest.raises(OSError, match="fehlt oder wurde ausgetauscht"):
+        repository_io.check_nfs_repository(str(mount.path / "repo"), mount)
+
+
+@pytest.mark.asyncio
+async def test_managed_nfs_job_aborts_on_sustained_unavailability(monkeypatch):
+    mount = repository_io.Mount("11", Path("/repositories/a"), "nfs4", "test:/a")
+    target = (str(mount.path / "repo"), mount)
+    samples = iter([False, True, False, False])
+    seen = []
+    messages = []
+
+    class Log:
+        def append(self, value):
+            messages.append(value)
+
+    def check(path, expected):
+        assert (path, expected) == target
+        healthy = next(samples)
+        seen.append(healthy)
+        if not healthy:
+            raise TimeoutError("NFS-Testziel antwortet nicht")
+
+    monkeypatch.setattr(service, "NFS_BACKUP_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(service, "check_nfs_repository", check)
+    abort = asyncio.Event()
+    state = {}
+    borg_started = asyncio.Event()
+
+    async def on_output(stream, _value):
+        if stream == "stdout":
+            borg_started.set()
+
+    command = Command(
+        [sys.executable, "-c", "import time; print('ready', flush=True); time.sleep(30)"],
+        "isolated backup test process",
+    )
+    job = asyncio.create_task(execute(command, on_output=on_output, abort_event=abort, abort_reason=lambda: state["reason"]))
+    try:
+        await asyncio.wait_for(borg_started.wait(), timeout=3)
+        await asyncio.wait_for(service._monitor_nfs_backup(target, abort, state, Log()), timeout=3)
+        code, _, error = await asyncio.wait_for(job, timeout=3)
+    finally:
+        if not job.done():
+            job.cancel()
+            await asyncio.gather(job, return_exceptions=True)
+
+    assert seen == [False, True, False, False]
+    assert code == 75 and "NFS-Repository nicht verfügbar" in error
+    assert len(messages) == 1 and "Borg-Abbruch angefordert" in messages[0]

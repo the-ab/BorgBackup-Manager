@@ -123,6 +123,8 @@ docker compose logs --tail=200 borg-manager
 
 During first start the entrypoint checks `/repositories` using `BBM_BORG_UID` and `BBM_BORG_GID`. If the mount is empty and is owned by `root` only because Docker created the host directory, only the mount root is assigned to the configured UID/GID and receives owner read/write/execute access. The entrypoint never runs recursive `chown` on repositories. Existing non-empty data therefore requires correct host ownership, group permissions or ACLs. NFS deployments with `root_squash` must configure matching numeric UID/GID or server-side permissions.
 
+For a managed repository on NFS, BBM checks the original mount before execution and while the backup runs. The check uses a separate process with a deadline. If NFS remains unavailable, BBM logs the storage error and requests a controlled Borg shutdown. The run stays active while the local Borg invocation is still running. If only the local SSH connection has stopped and shutdown at the repository is unconfirmed, check the mount and Borg lock before writing again. A blocked kernel operation on a `hard` mount can also delay Docker or host shutdown. Keep the manager data directory on local storage. An external Borg repository over SSH can isolate storage failures from the Docker host. Switching to `soft` or `softerr` can compromise data integrity. See the [Linux NFS manual](https://man7.org/linux/man-pages/man5/nfs.5.html).
+
 #### Read-only archive mounts enabled by default
 
 The normal `compose.yaml` enables Borg FUSE support without an additional Compose file. The Docker host must provide `/dev/fuse`. Prepare the host path configured by `BBM_ARCHIVE_MOUNT_PATH` for the selected Borg UID/GID before first start:

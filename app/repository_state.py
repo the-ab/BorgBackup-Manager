@@ -4,6 +4,7 @@ from pathlib import Path
 
 from app.config import REPOSITORY_ROOT
 from app.models import Repository
+from app.repository_io import nfs_mount, probe_nfs
 
 
 def managed_repository_path(repository: Repository, *, require_directory: bool = True) -> Path:
@@ -57,6 +58,9 @@ def managed_repository_present(repository: Repository) -> bool:
         return bool(repository.initialized)
     try:
         path = Path(repository.storage_path)
+        mount = nfs_mount(path)
+        if mount:
+            return probe_nfs(path, mount)[3]
         return not path.is_symlink() and path.is_dir() and (path / "config").is_file()
     except OSError:
         return False
