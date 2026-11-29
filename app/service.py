@@ -46,6 +46,7 @@ from app.archive_cache import invalidate_archive_cache, store_archive_cache
 from app.archive_mounts import archive_mount_is_active
 from app.repository_cache import clear_repository_manager_cache, clear_repository_manager_cache_locks
 from app.repository_diagnostics import compact_repository_diagnostic
+from app.repository_io import Mount, check_nfs_repository, lexical_path, nfs_mount
 from app.repository_state import (
     managed_repository_present, require_empty_managed_repository,
     require_initializable_managed_repository,
@@ -413,11 +414,7 @@ def _repository_execution_key(repository: Repository | None, repository_id: int 
     if repository is None:
         return f"repository-id:{repository_id}"
     if repository.storage_path:
-        try:
-            target = str(Path(repository.storage_path).resolve(strict=False))
-        except (OSError, RuntimeError):
-            target = str(repository.storage_path).strip()
-        return f"managed:{target}"
+        return f"managed:{lexical_path(repository.storage_path)}"
     location = str(repository.location or "").strip().rstrip("/")
     return f"external:{location}" if location else f"repository-id:{repository.id}"
 
@@ -1127,6 +1124,36 @@ async def _monitor_external_repository_storage(
             return
 
 
+NFS_BACKUP_POLL_SECONDS = 5
+NFS_BACKUP_MAX_CONSECUTIVE_FAILURES = 2
+
+
+class NfsBackupUnavailable(RuntimeError):
+    pass
+
+
+async def _monitor_nfs_backup(
+    target: tuple[str, Mount], abort_event: asyncio.Event, abort_state: dict[str, str],
+    log_writer: RunLogWriter,
+) -> None:
+    """Request a controlled abort if the original managed NFS target stops responding."""
+    failures = 0
+    while not abort_event.is_set():
+        await asyncio.sleep(NFS_BACKUP_POLL_SECONDS)
+        try:
+            await asyncio.to_thread(check_nfs_repository, *target)
+        except OSError as exc:
+            failures += 1
+            if failures >= NFS_BACKUP_MAX_CONSECUTIVE_FAILURES:
+                message = f"NFS-Repository nicht verfügbar: {exc}"
+                abort_state["reason"] = message
+                log_writer.append("\n" + message + ". Borg-Abbruch angefordert.\n")
+                abort_event.set()
+                return
+        else:
+            failures = 0
+
+
 async def clear_repository_cache(repository_id: int) -> dict[str, int | bool | str]:
     """Clear the manager-private Borg cache for one repository record.
 
@@ -1348,9 +1375,9 @@ async def _execute_run_inner(
     repository_lock = None
     manager_lock = _manager_borg_lock(command.manager_cache_repository_id)
     repository_acquired = manager_acquired = False
-    external_storage_monitor_task: asyncio.Task[None] | None = None
-    external_storage_abort_event: asyncio.Event | None = None
-    external_storage_abort_state: dict[str, str] = {}
+    storage_monitor_task: asyncio.Task[None] | None = None
+    storage_abort_event: asyncio.Event | None = None
+    storage_abort_state: dict[str, str] = {}
     external_storage_probe_active = False
     last_queue_message = ""
     try:
@@ -1444,28 +1471,40 @@ async def _execute_run_inner(
                         )
                 if initial_usage is not None:
                     external_storage_probe_active = True
-                    external_storage_abort_event = asyncio.Event()
-                    external_storage_monitor_task = asyncio.create_task(
+                    storage_abort_event = asyncio.Event()
+                    storage_monitor_task = asyncio.create_task(
                         _monitor_external_repository_storage(
-                            repository_id, run_id, external_storage_abort_event, external_storage_abort_state,
+                            repository_id, run_id, storage_abort_event, storage_abort_state,
                             log_writer, guard_enabled=guard_enabled, threshold=guard_threshold,
                         )
                     )
+
+        if command.nfs_backup_target is not None:
+            try:
+                await asyncio.to_thread(check_nfs_repository, *command.nfs_backup_target)
+            except OSError as exc:
+                raise NfsBackupUnavailable(f"NFS-Repository vor Backup nicht verfügbar: {exc}") from exc
+            storage_abort_event = asyncio.Event()
+            storage_monitor_task = asyncio.create_task(
+                _monitor_nfs_backup(
+                    command.nfs_backup_target, storage_abort_event, storage_abort_state, log_writer,
+                )
+            )
 
         code, output, error = await execute(
             command,
             on_output=append_output,
             on_output_bytes=append_output_bytes,
             capture_limit_bytes=32 * 1024,
-            abort_event=external_storage_abort_event,
-            abort_reason=lambda: external_storage_abort_state.get(
-                "reason", "Backup durch externe Speicherplatz-Sperre beendet"
+            abort_event=storage_abort_event,
+            abort_reason=lambda: storage_abort_state.get(
+                "reason", "Backup durch Repository-Speicherprüfung beendet"
             ),
         )
-        if external_storage_monitor_task is not None:
-            external_storage_monitor_task.cancel()
-            await asyncio.gather(external_storage_monitor_task, return_exceptions=True)
-            external_storage_monitor_task = None
+        if storage_monitor_task is not None:
+            storage_monitor_task.cancel()
+            await asyncio.gather(storage_monitor_task, return_exceptions=True)
+            storage_monitor_task = None
         if external_storage_probe_active and repository_id:
             try:
                 final_usage = await refresh_external_repository_storage(repository_id)
@@ -1523,6 +1562,9 @@ async def _execute_run_inner(
                 pending_stdout.append(final_preview)
         await flush_output(force=True)
         status = "success" if code == 0 else "warning" if code == 1 else "failed"
+    except NfsBackupUnavailable as exc:
+        code, output, error, status = 75, "", str(exc), "failed"
+        log_writer.append(error + "\n")
     except CommandCancelled as exc:
         code, output, status = 130, "", "cancelled"
         error = (
@@ -1570,9 +1612,9 @@ async def _execute_run_inner(
                 exc=exc,
                 logger_name="bbm.run",
             )
-        if external_storage_monitor_task is not None:
-            external_storage_monitor_task.cancel()
-            await asyncio.gather(external_storage_monitor_task, return_exceptions=True)
+        if storage_monitor_task is not None:
+            storage_monitor_task.cancel()
+            await asyncio.gather(storage_monitor_task, return_exceptions=True)
         live_log_flush_task.cancel()
         await asyncio.gather(live_log_flush_task, return_exceptions=True)
         log_writer.close()
@@ -2352,11 +2394,20 @@ def queue_job_action(
             select(Run).where(Run.job_id == job_id, Run.status.in_(["queued", "running"])).limit(1)
         ):
             raise ValueError("A run for this job is already queued or running")
+        backup_mount = None
         if job.repository.storage_path:
-            if action not in {"version", "source-stats"} and (
-                not job.repository.initialized or not managed_repository_present(job.repository)
-            ):
-                raise ValueError("Verwaltetes Repository ist nicht verfügbar oder nicht initialisiert; Mount prüfen und Status erneut aktualisieren")
+            if action == "backup":
+                backup_mount = nfs_mount(job.repository.storage_path)
+            if action not in {"version", "source-stats"}:
+                if not job.repository.initialized:
+                    raise ValueError("Verwaltetes Repository ist nicht initialisiert; Mount prüfen und Status erneut aktualisieren")
+                if backup_mount is not None:
+                    try:
+                        check_nfs_repository(job.repository.storage_path, backup_mount)
+                    except OSError as exc:
+                        raise ValueError(f"NFS-Repository nicht verfügbar: {exc}") from exc
+                elif not managed_repository_present(job.repository):
+                    raise ValueError("Verwaltetes Repository ist nicht verfügbar; Mount prüfen und Status erneut aktualisieren")
             if action in {"backup", "restore", "probe", "confirm-location"} and not repository_access_ready(job.host_id, job.repository_id):
                 raise ValueError("Repository access for this backup job is not configured; set it up in the Backup Jobs view")
             if action == "backup":
@@ -2375,6 +2426,8 @@ def queue_job_action(
                     )
         if action == "backup":
             command = backup_command(job)
+            if backup_mount is not None:
+                command.nfs_backup_target = (job.repository.storage_path, backup_mount)
         elif action == "source-stats":
             command = source_stats_command(job)
         elif action == "prune":

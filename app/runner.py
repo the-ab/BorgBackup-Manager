@@ -24,6 +24,7 @@ from app.config import (
 from app.external_repository import storage_probe_target_from_location
 from app.models import Host, Job, Repository
 from app.repository_cache import manager_repository_cache_dir
+from app.repository_io import Mount
 from app.schemas import validate_create_options
 from app.vault import get_repository_secret, get_system_secret, load_repository_environment
 
@@ -50,6 +51,8 @@ class Command:
     # may run while a manager-side archive mount record exists. All other
     # repository commands are rejected with a clear conflict before Borg starts.
     allow_active_archive_mount: bool = False
+    # Bound at admission so a detached mount cannot redirect a queued backup.
+    nfs_backup_target: tuple[str, Mount] | None = None
 
 
 class CommandCancelled(RuntimeError):
@@ -2496,8 +2499,8 @@ async def execute(
             if not process.stdin.is_closing():
                 process.stdin.close()
                 try:
-                    await process.stdin.wait_closed()
-                except (BrokenPipeError, ConnectionResetError):
+                    await asyncio.wait_for(process.stdin.wait_closed(), timeout=3)
+                except (BrokenPipeError, ConnectionResetError, TimeoutError):
                     pass
             try:
                 await asyncio.wait_for(asyncio.shield(process_tasks), timeout=25)
@@ -2585,8 +2588,17 @@ async def execute(
                 if process_tasks in done:
                     await process_tasks
                 elif abort_task in done and abort_event.is_set():
-                    await stop_process_gracefully()
+                    forced, wrapper_confirmed = await stop_process_gracefully()
                     reason = abort_reason() if abort_reason is not None else "Command aborted by safety monitor"
+                    if (
+                        command.nfs_backup_target is not None
+                        and (forced or command.stdin_controlled_cancel)
+                        and not wrapper_confirmed
+                    ):
+                        reason += (
+                            ". Borg-Ende am Repository nicht bestätigt. "
+                            "Vor dem nächsten Schreibzugriff Mount und Repository-Sperre prüfen."
+                        )
                     return 75, output_parts["stdout"].decode(errors="replace"), reason
                 else:
                     raise TimeoutError

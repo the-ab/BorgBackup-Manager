@@ -1,5 +1,13 @@
 # Release Notes
 
+## v1.4.1 — NFS outage handling
+Released: November 29, 2026
+
+- Managed backups check their original NFS mount before starting and while running. If the mount stops responding, the Manager requests a Borg abort and marks the run as failed. The run log warns when Borg's exit on the repository side cannot be confirmed.
+- Repository probes are time-limited and run outside the web server's request handling. In an isolated test with real NFS traffic blocked during a backup, the web UI and a separate local backup remained operational, and Docker stopped the container while NFS was still unavailable.
+- A Borg process blocked in kernel I/O on a hard NFS mount can still delay container or host shutdown. If Borg's exit is unconfirmed, check the mount and repository lock before starting another write.
+- The update ZIP and the GHCR image tags `v1.4.1` and `latest` use the same release commit.
+
 ## v1.4.0 — Security update
 Released: November 27, 2026
 

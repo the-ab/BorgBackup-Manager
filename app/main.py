@@ -103,6 +103,7 @@ from app.notifications import (
     cleanup_deliveries, clear_deliveries, list_deliveries, notification_settings_out,
     save_notification_settings, send_test_notification, notify_system_health_observation,
 )
+from app.repository_io import lexical_path
 from app.repository_state import managed_repository_present
 from app.release import APP_RELEASE_DATE
 from app.log_filter import extract_error_output
@@ -412,13 +413,13 @@ def managed_repository_location(slug: str) -> str:
 
 def sync_managed_repository_locations() -> None:
     """Refresh managed repository URLs after endpoint or server changes."""
-    root = REPOSITORY_ROOT.resolve()
+    root = lexical_path(REPOSITORY_ROOT)
     with SessionLocal() as db:
         changed = False
         for repository in db.scalars(select(Repository).where(Repository.storage_path.is_not(None))):
             try:
-                relative = Path(repository.storage_path).resolve(strict=False).relative_to(root).as_posix()
-            except (OSError, ValueError):
+                relative = lexical_path(repository.storage_path).relative_to(root).as_posix()
+            except ValueError:
                 continue
             if not relative or relative == ".":
                 continue
