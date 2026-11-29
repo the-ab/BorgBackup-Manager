@@ -1,5 +1,13 @@
 # Release Notes
 
+## v1.4.1 — Verhalten bei NFS-Ausfällen
+Veröffentlicht: 29. November 2026
+
+- Verwaltete Backups prüfen ihren ursprünglichen NFS-Mount vor dem Start und während der Ausführung. Bleibt der Mount unerreichbar, fordert der Manager den Borg-Abbruch an und markiert den Lauf als fehlgeschlagen. Das Laufprotokoll warnt, falls das Ende von Borg auf der Repositoryseite unbestätigt bleibt.
+- Repository-Prüfungen sind zeitlich begrenzt und laufen außerhalb der Webanfragen. Bei einem isolierten Test mit unterbrochenem NFS-Verkehr blieben die Weboberfläche und ein unabhängiges lokales Backup nutzbar. Docker stoppte den Container bei anhaltender Unterbrechung.
+- Wartet Borg auf einem mit `hard` eingebundenen NFS-Mount im Kernel auf E/A, kann sich der Stopp des Containers oder Hosts weiterhin verzögern. Bei unbestätigtem Borg-Ende vor dem nächsten Schreibzugriff Mount und Repository-Sperre prüfen.
+- Update-ZIP und GHCR-Tags `v1.4.1` und `latest` stammen aus demselben Releasecommit.
+
 ## v1.4.0 — Sicherheitsupdate
 Veröffentlicht: 27. November 2026
 
