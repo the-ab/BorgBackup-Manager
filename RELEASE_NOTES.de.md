@@ -1,10 +1,18 @@
 # Release Notes
 
+## v1.4.2 — NFS-Prüfung bei laufenden Backups
+Veröffentlicht: 29. November 2026
+
+- Belegte lokale Prüfmöglichkeiten zählen nicht als NFS-Fehler. Bei wiederholten Metadaten-Timeouts wartet BBM mindestens 30 Sekunden ohne bestätigte NFS-Datenübertragung, bevor es den betroffenen Job abbricht.
+- Fehlt der ursprüngliche Mount, wurde er ersetzt oder fehlt die Repository-Konfiguration, fordert BBM beim nächsten Prüflauf weiterhin den Borg-Abbruch an.
+- Im isolierten NFS-Test wurde ein Backup nach 18,4 Sekunden unterbrochener Verbindung erfolgreich fortgesetzt. Bei anhaltender Unterbrechung schlug der betroffene Job fehl. Die Weboberfläche blieb erreichbar und ein im Test gezielt ausgelöstes `docker stop` war erfolgreich.
+- Update-ZIP und GHCR-Tags `v1.4.2` und `latest` stammen aus demselben Releasecommit.
+
 ## v1.4.1 — Verhalten bei NFS-Ausfällen
 Veröffentlicht: 29. November 2026
 
 - Verwaltete Backups prüfen ihren ursprünglichen NFS-Mount vor dem Start und während der Ausführung. Bleibt der Mount unerreichbar, fordert der Manager den Borg-Abbruch an und markiert den Lauf als fehlgeschlagen. Das Laufprotokoll warnt, falls das Ende von Borg auf der Repositoryseite unbestätigt bleibt.
-- Repository-Prüfungen sind zeitlich begrenzt und laufen außerhalb der Webanfragen. Bei einem isolierten Test mit unterbrochenem NFS-Verkehr blieben die Weboberfläche und ein unabhängiges lokales Backup nutzbar. Docker stoppte den Container bei anhaltender Unterbrechung.
+- Repository-Prüfungen sind zeitlich begrenzt und laufen außerhalb der Webanfragen. Bei einem isolierten Test mit unterbrochenem NFS-Verkehr blieben die Weboberfläche und ein unabhängiges lokales Backup nutzbar. Der Container lief bei anhaltender Unterbrechung weiter. Ein gezielt ausgelöstes `docker stop` war erfolgreich.
 - Wartet Borg auf einem mit `hard` eingebundenen NFS-Mount im Kernel auf E/A, kann sich der Stopp des Containers oder Hosts weiterhin verzögern. Bei unbestätigtem Borg-Ende vor dem nächsten Schreibzugriff Mount und Repository-Sperre prüfen.
 - Update-ZIP und GHCR-Tags `v1.4.1` und `latest` stammen aus demselben Releasecommit.
 

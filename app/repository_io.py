@@ -15,6 +15,7 @@ from pathlib import Path
 
 _MOUNT_ESCAPE = re.compile(r"\\([0-7]{3})")
 _MOUNTINFO = Path("/proc/self/mountinfo")
+_MOUNTSTATS = Path("/proc/self/mountstats")
 PROBE_TIMEOUT_SECONDS = 2.0
 _MAX_NFS_PROBES = 8
 
@@ -32,6 +33,10 @@ def lexical_path(value: str | Path) -> Path:
     return Path(os.path.abspath(value))
 
 
+def _unescape_mount_field(value: str) -> str:
+    return _MOUNT_ESCAPE.sub(lambda m: chr(int(m.group(1), 8)), value)
+
+
 def kernel_mounts(mountinfo_path: str | Path = _MOUNTINFO) -> list[Mount]:
     """Read mount metadata from procfs without probing any mounted path."""
     lines = Path(mountinfo_path).read_text(encoding="utf-8", errors="surrogateescape").splitlines()
@@ -41,7 +46,7 @@ def kernel_mounts(mountinfo_path: str | Path = _MOUNTINFO) -> list[Mount]:
         before, after = head.split(), tail.split()
         if not separator or len(before) < 6 or len(after) < 2:
             continue
-        path = _MOUNT_ESCAPE.sub(lambda m: chr(int(m.group(1), 8)), before[4])
+        path = _unescape_mount_field(before[4])
         mounts.append(Mount(before[0], Path(path), after[0], after[1]))
     return mounts
 
@@ -52,6 +57,42 @@ def nfs_mount(path: str | Path) -> Mount | None:
     # Later records take precedence for stacked mounts with the same path.
     mount = max(reversed(matches), key=lambda m: len(m.path.parts), default=None)
     return mount if mount and mount.filesystem in {"nfs", "nfs4"} else None
+
+
+def nfs_server_io_bytes(mount: Mount, mountstats_path: str | Path = _MOUNTSTATS) -> int | None:
+    """Return cumulative NFS READ/WRITE payload bytes exchanged with the server."""
+    try:
+        lines = Path(mountstats_path).read_text(encoding="utf-8", errors="surrogateescape").splitlines()
+    except OSError:
+        return None
+
+    selected = False
+    server_bytes = None
+    for line in lines:
+        if line.startswith("device "):
+            fields = line.split()
+            selected = (
+                len(fields) >= 8
+                and fields[1] == mount.source
+                and Path(_unescape_mount_field(fields[4])) == mount.path
+                and fields[7] == mount.filesystem
+            )
+            if selected:
+                server_bytes = None
+        elif selected and line.lstrip().startswith("bytes:"):
+            fields = line.split()
+            if len(fields) >= 7 and fields[5].isdigit() and fields[6].isdigit():
+                # First four counters are application I/O, which may be cached.
+                server_bytes = int(fields[5]) + int(fields[6])
+    return server_bytes
+
+
+class NfsProbeBusy(TimeoutError):
+    """The local metadata-worker budget is occupied."""
+
+
+class NfsTargetChanged(OSError):
+    """The mount or repository no longer matches the target admitted for backup."""
 
 
 @dataclass
@@ -76,7 +117,7 @@ print(json.dumps([usage.total, usage.used, usage.free, present]))
 """
 
 
-def probe_nfs(path: str | Path, mount: Mount) -> tuple[int, int, int, bool]:
+def probe_nfs(path: str | Path, mount: Mount, *, wait_for_slot: bool = True) -> tuple[int, int, int, bool]:
     """Probe in a child with a deadline. Keep a stuck child counted until it exits.
 
     A process blocked in a kernel NFS call may ignore even SIGKILL until the
@@ -89,14 +130,14 @@ def probe_nfs(path: str | Path, mount: Mount) -> tuple[int, int, int, bool]:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise TimeoutError(error)
+                raise NfsProbeBusy(f"NFS-Prüfung belegt ({mount.path})")
             for key, probe in list(_probes.items()):
                 if probe.timed_out and probe.process.poll() is not None:
                     del _probes[key]
             active = _probes.get(mount.path)
             if active is None:
                 if len(_probes) >= _MAX_NFS_PROBES:
-                    raise OSError("Zu viele laufende NFS-Prüfungen")
+                    raise NfsProbeBusy("Zu viele laufende NFS-Prüfungen")
                 process = subprocess.Popen(
                     [sys.executable, "-I", "-c", _PROBE_PROGRAM, os.fspath(path)],
                     stdin=subprocess.DEVNULL,
@@ -108,6 +149,8 @@ def probe_nfs(path: str | Path, mount: Mount) -> tuple[int, int, int, bool]:
                 break
             if active.timed_out:
                 raise TimeoutError(error)
+            if not wait_for_slot:
+                raise NfsProbeBusy(f"NFS-Prüfung belegt ({mount.path})")
             _probe_changed.wait(remaining)
 
     try:
@@ -134,11 +177,11 @@ def probe_nfs(path: str | Path, mount: Mount) -> tuple[int, int, int, bool]:
             _probe_changed.notify_all()
 
 
-def check_nfs_repository(path: str, expected: Mount) -> None:
+def check_nfs_repository(path: str, expected: Mount, *, wait_for_slot: bool = True) -> None:
     """Verify that a queued or running backup still targets its original mount."""
     if nfs_mount(path) != expected:
-        raise OSError("Der NFS-Mount des Repositorys fehlt oder wurde ausgetauscht")
-    if not probe_nfs(path, expected)[3]:
-        raise OSError("Das Repository ist auf dem NFS-Mount nicht verfügbar")
+        raise NfsTargetChanged("Der NFS-Mount des Repositorys fehlt oder wurde ausgetauscht")
+    if not probe_nfs(path, expected, wait_for_slot=wait_for_slot)[3]:
+        raise NfsTargetChanged("Das Repository ist auf dem NFS-Mount nicht verfügbar")
     if nfs_mount(path) != expected:
-        raise OSError("Der NFS-Mount des Repositorys wurde während der Prüfung ausgetauscht")
+        raise NfsTargetChanged("Der NFS-Mount des Repositorys wurde während der Prüfung ausgetauscht")

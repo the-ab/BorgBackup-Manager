@@ -1,10 +1,18 @@
 # Release Notes
 
+## v1.4.2 — NFS checks during backups
+Released: November 29, 2026
+
+- A busy local probe slot does not count as an NFS failure. Repeated metadata timeouts trigger an abort of the affected backup only after at least 30 seconds without confirmed NFS data transfer.
+- If the original mount or the repository configuration disappears, or the mount is replaced, BBM still requests a Borg abort on the next check.
+- In an isolated NFS test, a backup resumed successfully after an 18.4-second connection interruption. During a sustained interruption, the affected backup failed. The web UI remained reachable and an explicitly issued `docker stop` succeeded.
+- The update ZIP and the GHCR image tags `v1.4.2` and `latest` use the same release commit.
+
 ## v1.4.1 — NFS outage handling
 Released: November 29, 2026
 
 - Managed backups check their original NFS mount before starting and while running. If the mount stops responding, the Manager requests a Borg abort and marks the run as failed. The run log warns when Borg's exit on the repository side cannot be confirmed.
-- Repository probes are time-limited and run outside the web server's request handling. In an isolated test with real NFS traffic blocked during a backup, the web UI and a separate local backup remained operational, and Docker stopped the container while NFS was still unavailable.
+- Repository probes are time-limited and run outside the web server's request handling. In an isolated test with real NFS traffic blocked during a backup, the web UI and a separate local backup remained operational, and the container kept running. An explicitly issued `docker stop` succeeded while NFS was still unavailable.
 - A Borg process blocked in kernel I/O on a hard NFS mount can still delay container or host shutdown. If Borg's exit is unconfirmed, check the mount and repository lock before starting another write.
 - The update ZIP and the GHCR image tags `v1.4.1` and `latest` use the same release commit.
 
