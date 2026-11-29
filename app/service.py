@@ -46,7 +46,9 @@ from app.archive_cache import invalidate_archive_cache, store_archive_cache
 from app.archive_mounts import archive_mount_is_active
 from app.repository_cache import clear_repository_manager_cache, clear_repository_manager_cache_locks
 from app.repository_diagnostics import compact_repository_diagnostic
-from app.repository_io import Mount, check_nfs_repository, lexical_path, nfs_mount
+from app.repository_io import (
+    Mount, NfsProbeBusy, NfsTargetChanged, check_nfs_repository, lexical_path, nfs_mount, nfs_server_io_bytes,
+)
 from app.repository_state import (
     managed_repository_present, require_empty_managed_repository,
     require_initializable_managed_repository,
@@ -1125,7 +1127,7 @@ async def _monitor_external_repository_storage(
 
 
 NFS_BACKUP_POLL_SECONDS = 5
-NFS_BACKUP_MAX_CONSECUTIVE_FAILURES = 2
+NFS_BACKUP_UNRESPONSIVE_SECONDS = 30
 
 
 class NfsBackupUnavailable(RuntimeError):
@@ -1136,22 +1138,42 @@ async def _monitor_nfs_backup(
     target: tuple[str, Mount], abort_event: asyncio.Event, abort_state: dict[str, str],
     log_writer: RunLogWriter,
 ) -> None:
-    """Request a controlled abort if the original managed NFS target stops responding."""
-    failures = 0
+    """Require sustained failed probes without server I/O before aborting a backup."""
+    unresponsive_since = None
+    last_server_bytes = await asyncio.to_thread(nfs_server_io_bytes, target[1])
     while not abort_event.is_set():
         await asyncio.sleep(NFS_BACKUP_POLL_SECONDS)
         try:
-            await asyncio.to_thread(check_nfs_repository, *target)
+            await asyncio.to_thread(check_nfs_repository, *target, wait_for_slot=False)
+        except NfsTargetChanged as exc:
+            reason = str(exc)
+        except NfsProbeBusy:
+            # Local contention doesn't tell us whether the mount is responding.
+            unresponsive_since = None
+            continue
         except OSError as exc:
-            failures += 1
-            if failures >= NFS_BACKUP_MAX_CONSECUTIVE_FAILURES:
-                message = f"NFS-Repository nicht verfügbar: {exc}"
-                abort_state["reason"] = message
-                log_writer.append("\n" + message + ". Borg-Abbruch angefordert.\n")
-                abort_event.set()
-                return
+            server_bytes = await asyncio.to_thread(nfs_server_io_bytes, target[1])
+            now = time.monotonic()
+            if server_bytes is not None and last_server_bytes is not None and server_bytes > last_server_bytes:
+                unresponsive_since = None
+            elif unresponsive_since is None:
+                unresponsive_since = now
+            last_server_bytes = server_bytes
+            if unresponsive_since is None or now - unresponsive_since < NFS_BACKUP_UNRESPONSIVE_SECONDS:
+                continue
+            reason = (
+                f"{exc} (seit mindestens {NFS_BACKUP_UNRESPONSIVE_SECONDS:g} s "
+                "ohne bestätigte NFS-Datenübertragung)"
+            )
         else:
-            failures = 0
+            unresponsive_since = None
+            last_server_bytes = await asyncio.to_thread(nfs_server_io_bytes, target[1])
+            continue
+        message = f"NFS-Repository nicht verfügbar: {reason}"
+        abort_state["reason"] = message
+        log_writer.append("\n" + message + ". Borg-Abbruch angefordert.\n")
+        abort_event.set()
+        return
 
 
 async def clear_repository_cache(repository_id: int) -> dict[str, int | bool | str]:

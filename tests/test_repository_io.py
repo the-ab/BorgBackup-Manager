@@ -95,7 +95,8 @@ async def test_managed_nfs_job_aborts_on_sustained_unavailability(monkeypatch):
         def append(self, value):
             messages.append(value)
 
-    def check(path, expected):
+    def check(path, expected, *, wait_for_slot):
+        assert wait_for_slot is False
         assert (path, expected) == target
         healthy = next(samples)
         seen.append(healthy)
@@ -103,6 +104,8 @@ async def test_managed_nfs_job_aborts_on_sustained_unavailability(monkeypatch):
             raise TimeoutError("NFS-Testziel antwortet nicht")
 
     monkeypatch.setattr(service, "NFS_BACKUP_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(service, "NFS_BACKUP_UNRESPONSIVE_SECONDS", 0.005)
+    monkeypatch.setattr(service, "nfs_server_io_bytes", lambda _mount: None)
     monkeypatch.setattr(service, "check_nfs_repository", check)
     abort = asyncio.Event()
     state = {}
@@ -129,3 +132,79 @@ async def test_managed_nfs_job_aborts_on_sustained_unavailability(monkeypatch):
     assert seen == [False, True, False, False]
     assert code == 75 and "NFS-Repository nicht verfügbar" in error
     assert len(messages) == 1 and "Borg-Abbruch angefordert" in messages[0]
+
+
+def test_mountstats_counts_only_payload_for_the_selected_nfs_mount(tmp_path):
+    stats = tmp_path / "mountstats"
+    stats.write_text(
+        "device nas:/a mounted on /repositories/other with fstype nfs4 statvers=1.1\n"
+        "    bytes: 99 99 99 99 1000 2000 99 99\n"
+        r"device nas:/a mounted on /repositories/NAS\040share with fstype nfs4 statvers=1.1" "\n"
+        "    bytes: 999999 999999 999999 999999 20 30 99 99\n"
+        "device nas:/b mounted on /repositories/b with fstype nfs4 statvers=1.1\n"
+        "    bytes: 99 99 99 99 9000 9999 99 99\n"
+    )
+    mount = repository_io.Mount("11", Path("/repositories/NAS share"), "nfs4", "nas:/a")
+    assert repository_io.nfs_server_io_bytes(mount, stats) == 50
+    assert repository_io.nfs_server_io_bytes(mount, tmp_path / "missing") is None
+
+
+def test_monitor_probe_distinguishes_active_helper_from_a_timed_out_probe(monkeypatch):
+    mount = repository_io.Mount("11", Path("/repositories/a"), "nfs4", "test:/a")
+    monkeypatch.setattr(repository_io, "_probes", {mount.path: repository_io._Probe(object())})
+    with pytest.raises(repository_io.NfsProbeBusy):
+        repository_io.probe_nfs(mount.path / "repo", mount, wait_for_slot=False)
+
+
+@pytest.mark.parametrize("local_contention", [False, True])
+@pytest.mark.asyncio
+async def test_running_backup_survives_slow_probes_with_server_io_or_local_contention(monkeypatch, local_contention):
+    mount = repository_io.Mount("11", Path("/repositories/a"), "nfs4", "test:/a")
+    samples = iter([0, 0, 1000, 2000, 3000, 4000])
+    attempts = 0
+
+    def check(_path, _mount, *, wait_for_slot):
+        nonlocal attempts
+        assert wait_for_slot is False
+        attempts += 1
+        if attempts > 5:
+            raise RuntimeError("probe samples complete")
+        if local_contention:
+            raise repository_io.NfsProbeBusy("probe slot occupied")
+        raise TimeoutError("metadata timeout")
+
+    class Log:
+        def append(self, _text):
+            pytest.fail("a progressing backup was aborted")
+
+    monkeypatch.setattr(service, "NFS_BACKUP_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(service, "NFS_BACKUP_UNRESPONSIVE_SECONDS", 0.005)
+    monkeypatch.setattr(service, "nfs_server_io_bytes", lambda _mount: next(samples))
+    monkeypatch.setattr(service, "check_nfs_repository", check)
+    abort = asyncio.Event()
+    state = {}
+    with pytest.raises(RuntimeError, match="probe samples complete"):
+        await asyncio.wait_for(service._monitor_nfs_backup((str(mount.path), mount), abort, state, Log()), timeout=3)
+    assert attempts == 6 and not abort.is_set() and not state
+
+
+@pytest.mark.asyncio
+async def test_running_backup_aborts_without_grace_for_a_replaced_mount(monkeypatch):
+    mount = repository_io.Mount("11", Path("/repositories/a"), "nfs4", "test:/a")
+    messages = []
+
+    def check(_path, _mount, *, wait_for_slot):
+        assert wait_for_slot is False
+        raise repository_io.NfsTargetChanged("mount was replaced")
+
+    class Log:
+        def append(self, message):
+            messages.append(message)
+
+    monkeypatch.setattr(service, "NFS_BACKUP_POLL_SECONDS", 0.01)
+    monkeypatch.setattr(service, "nfs_server_io_bytes", lambda _mount: 42)
+    monkeypatch.setattr(service, "check_nfs_repository", check)
+    abort = asyncio.Event()
+    state = {}
+    await asyncio.wait_for(service._monitor_nfs_backup((str(mount.path), mount), abort, state, Log()), timeout=3)
+    assert abort.is_set() and "mount was replaced" in state["reason"] and len(messages) == 1
