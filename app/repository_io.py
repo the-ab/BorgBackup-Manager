@@ -87,6 +87,9 @@ def probe_nfs(path: str | Path, mount: Mount) -> tuple[int, int, int, bool]:
     error = f"NFS-Dateisystem antwortet nicht rechtzeitig ({mount.path})"
     with _probe_changed:
         while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise TimeoutError(error)
             for key, probe in list(_probes.items()):
                 if probe.timed_out and probe.process.poll() is not None:
                     del _probes[key]
@@ -103,8 +106,7 @@ def probe_nfs(path: str | Path, mount: Mount) -> tuple[int, int, int, bool]:
                 active = _Probe(process)
                 _probes[mount.path] = active
                 break
-            remaining = deadline - time.monotonic()
-            if active.timed_out or remaining <= 0:
+            if active.timed_out:
                 raise TimeoutError(error)
             _probe_changed.wait(remaining)
 

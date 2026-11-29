@@ -2590,7 +2590,11 @@ async def execute(
                 elif abort_task in done and abort_event.is_set():
                     forced, wrapper_confirmed = await stop_process_gracefully()
                     reason = abort_reason() if abort_reason is not None else "Command aborted by safety monitor"
-                    if command.nfs_backup_target is not None and forced and not wrapper_confirmed:
+                    if (
+                        command.nfs_backup_target is not None
+                        and (forced or command.stdin_controlled_cancel)
+                        and not wrapper_confirmed
+                    ):
                         reason += (
                             ". Borg-Ende am Repository nicht bestätigt. "
                             "Vor dem nächsten Schreibzugriff Mount und Repository-Sperre prüfen."
