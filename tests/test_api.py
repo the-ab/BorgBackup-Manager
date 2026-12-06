@@ -1567,6 +1567,90 @@ def test_external_connection_change_still_requires_repository_recheck():
     assert body["storage_usage_path"] is None
 
 
+def test_external_borg_server_version_round_trips_and_rechecks_connection():
+    from app.runner import repository_validation_command
+    from app.vault import get_repository_secret
+
+    new_repo = {
+        "name": "storagebox-server-version",
+        "managed": False,
+        "location": "ssh://u123@example:23/./repo",
+        "generate_external_ssh_key": True,
+        "scan_external_host_key": False,
+        "external_known_hosts": "[example]:23 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEUdWrG3dnKa9pj3X6CSpTSHZ2jwzp1UgSyGgtyY+XJf",
+        "encryption_mode": "none",
+        "extra_env": {"BORG_FILES_CACHE_TTL": "40", "EXAMPLE_TOKEN": "fixture secret"},
+        "borg_server_version": "1.2",
+    }
+    with TestClient(app) as client:
+        created = client.post("/api/repositories", headers=AUTH, json=new_repo)
+        assert created.status_code == 201, created.text
+        repo = created.json()
+        assert repo["borg_server_version"] == "1.2"
+        assert repo["extra_env"] == {"BORG_FILES_CACHE_TTL": "40", "BORG_REMOTE_PATH": "borg-1.2"}
+        repository_id = repo["id"]
+        url = f"/api/repositories/{repository_id}"
+        with SessionLocal() as db:
+            row = db.get(Repository, repository_id)
+            row.initialized = True
+            db.commit()
+
+        changes = {
+            "name": "storagebox-server-version-renamed",
+            "managed": False,
+            "location": repo["location"],
+            "encryption_mode": "none",
+        }
+        kept = client.put(url, headers=AUTH, json=changes)
+        assert kept.status_code == 200, kept.text
+        assert kept.json()["borg_server_version"] == "1.2"
+        assert kept.json()["initialized"] is True
+
+        updated = client.put(url, headers=AUTH, json={**changes, "borg_server_version": "1.4"})
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["initialized"] is False
+        assert updated.json()["borg_server_version"] == "1.4"
+        listed = client.get("/api/repositories", headers=AUTH)
+        assert listed.status_code == 200, listed.text
+        assert next(row for row in listed.json() if row["id"] == repository_id)["borg_server_version"] == "1.4"
+        with SessionLocal() as db:
+            row = db.get(Repository, repository_id)
+            assert repository_validation_command(row).env["BORG_REMOTE_PATH"] == "borg-1.4"
+
+        reset = client.put(url, headers=AUTH, json={**changes, "borg_server_version": "default"})
+        assert reset.status_code == 200, reset.text
+        assert reset.json()["borg_server_version"] == "default"
+        assert reset.json()["extra_env"] == {"BORG_FILES_CACHE_TTL": "40"}
+        assert get_repository_secret(repository_id, "env.EXAMPLE_TOKEN") == "fixture secret"
+
+        rejected = client.put(url, headers=AUTH, json={**changes, "borg_server_version": "2.0"})
+        assert rejected.status_code == 422
+
+
+def test_edit_external_repository_preserves_a_legacy_borg_path():
+    create = {
+        "name": "legacy-borg-server-path",
+        "managed": False,
+        "location": "/tmp/bbm-test-legacy-borg-server",
+        "encryption_mode": "none",
+    }
+    with TestClient(app) as client:
+        created = client.post(
+            "/api/repositories", headers=AUTH,
+            json={**create, "extra_env": {"BORG_REMOTE_PATH": "/custom/borg"}},
+        )
+        assert created.status_code == 201, created.text
+        repo = created.json()
+        assert repo["borg_server_version"] is None
+        updated = client.put(
+            f"/api/repositories/{repo['id']}", headers=AUTH,
+            json={**create, "name": "legacy-borg-server-path-renamed"},
+        )
+        assert updated.status_code == 200, updated.text
+        assert updated.json()["borg_server_version"] is None
+        assert updated.json()["extra_env"] == {"BORG_REMOTE_PATH": "/custom/borg"}
+
+
 def test_external_repository_size_uses_borg_info_without_backup_job(monkeypatch):
     from uuid import uuid4
 

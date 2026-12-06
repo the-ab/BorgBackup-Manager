@@ -319,6 +319,8 @@ Beispiel Hetzner Storage Box:
 ssh://u123456@u123456.your-storagebox.de:23/./borg-repository
 ```
 
+Unter **Borg-Version auf dem Server** bietet der Manager **Standard**, **1.2** und **1.4** an. Für Hetzner Storage Box wählt **Standard** die von Hetzner voreingestellte Version. **1.2** und **1.4** verwenden gezielt `borg-1.2` bzw. `borg-1.4`. Die Auswahl gilt für dieses Repository. Nach einer Änderung **Verbindung prüfen** ausführen. [Hetzner-Dokumentation](https://docs.hetzner.com/de/storage/storage-box/access/access-ssh-rsync-borg/#borgbackup)
+
 Der öffentliche Manager-Schlüssel muss in der Storage Box autorisiert werden. Beim automatischen Hostkey-Scan verbindet sich der Manager selbst mit Port 23. Falls der Container dieses Ziel wegen Firewall, DNS oder Routing nicht erreicht, den geprüften `known_hosts`-Eintrag manuell einfügen.
 
 Der generierte private Schlüssel wird verschlüsselt in `/data/security/security.db` abgelegt. Die Entschlüsselung ist nur mit `/data/security/master.key` möglich. Eine Klartextdatei existiert dauerhaft nicht; temporäre Dateien unter `/tmp/bbm-borg.XXXXXX/` werden nach jedem Borg-Aufruf entfernt.

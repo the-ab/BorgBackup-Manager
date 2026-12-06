@@ -157,6 +157,13 @@
 <p class="hint" id="repo-storage-guard-help">Verwaltete Repositorys werden lokal geprüft. Externe SSH-Repositorys können per separater <code>df</code>-Abfrage überwacht werden; bei aktivierter Sperre wird vor dem Backup und während eines laufenden Jobs alle 15 Sekunden geprüft. Eine leere eigene Grenze übernimmt den globalen Prozentwert.</p>
 <div class="hidden repository-external-fields" id="repo-external-fields">
 <label>URL des vorhandenen Borg-Repositorys<input name="location" placeholder="ssh://u123456@u123456.your-storagebox.de:23/./borg-repository"/></label>
+<label>Borg-Version auf dem Server<select name="borg_server_version" aria-describedby="repo-borg-server-version-help">
+<option value="default">Standard</option>
+<option value="1.2">1.2</option>
+<option value="1.4">1.4</option>
+<option value="" disabled hidden>Vorhandener benutzerdefinierter Borg-Pfad</option>
+</select></label>
+<p class="hint" id="repo-borg-server-version-help">Beim Standard wählt der Server seine voreingestellte Version. Nach einer Änderung die Verbindung prüfen.</p>
 <p class="notice">„Hinzufügen“ initialisiert oder überschreibt das externe Repository nicht. Der Manager speichert ausschließlich die Verbindungskonfiguration und öffnet das vorhandene Repository später mit <code>borg info</code>/<code>borg list</code>.</p>
 <div class="repository-form-grid ssh-options">
 <label class="check"><input checked="" name="generate_external_ssh_key" type="checkbox"/> Eigenen Ed25519-Schlüssel im Manager erzeugen</label>

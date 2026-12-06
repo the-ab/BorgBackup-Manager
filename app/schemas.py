@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from pathlib import PurePosixPath
-from typing import Any
+from typing import Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
@@ -165,6 +165,9 @@ class HostScanIn(BaseModel):
         return value
 
 
+BorgServerVersion = Literal["default", "1.2", "1.4"]
+
+
 class RepositoryIn(BaseModel):
     name: str = Field(min_length=1, max_length=100)
     enabled: bool = True
@@ -179,6 +182,7 @@ class RepositoryIn(BaseModel):
     scan_external_host_key: bool = True
     keyfile: SecretStr | None = None
     extra_env: dict[str, str] = Field(default_factory=dict)
+    borg_server_version: BorgServerVersion | None = None
     storage_guard_enabled: bool | None = None
     storage_guard_threshold_percent: int | None = Field(default=None, ge=1, le=100)
 
@@ -189,6 +193,8 @@ class RepositoryIn(BaseModel):
             raise ValueError("passphrase must be non-empty and single-line")
         if not self.managed and not self.location:
             raise ValueError("external repositories require a location")
+        if self.managed and self.borg_server_version is not None:
+            raise ValueError("Borg server version is only available for external repositories")
         if self.managed and any((self.external_ssh_private_key, self.external_known_hosts)):
             raise ValueError("managed repositories must not define external SSH credentials")
         keyfile = self.keyfile.get_secret_value() if self.keyfile is not None else None
@@ -289,6 +295,7 @@ class RepositoryOut(BaseModel):
     validation_details: str | None = None
     validated_at: Any | None = None
     extra_env: dict[str, str] = Field(default_factory=dict)
+    borg_server_version: BorgServerVersion | None = None
     size_bytes: int | None = None
     original_size_bytes: int | None = None
     compressed_size_bytes: int | None = None
@@ -523,6 +530,7 @@ class RepositoryUpdate(BaseModel):
     scan_external_host_key: bool = False
     keyfile: SecretStr | None = None
     extra_env: dict[str, str] = Field(default_factory=dict)
+    borg_server_version: BorgServerVersion | None = None
     storage_guard_enabled: bool | None = None
     storage_guard_threshold_percent: int | None = Field(default=None, ge=1, le=100)
 
@@ -563,6 +571,8 @@ class RepositoryUpdate(BaseModel):
             raise ValueError("passphrase must be non-empty and single-line")
         if not self.managed and not self.location:
             raise ValueError("external repositories require a location")
+        if self.managed and self.borg_server_version is not None:
+            raise ValueError("Borg server version is only available for external repositories")
         if self.managed and any((self.external_ssh_private_key, self.external_known_hosts, self.generate_external_ssh_key, self.scan_external_host_key)):
             raise ValueError("managed repositories must not define external SSH credentials")
         keyfile = self.keyfile.get_secret_value() if self.keyfile is not None else None

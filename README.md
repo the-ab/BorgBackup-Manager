@@ -59,6 +59,7 @@ RELEASE_NOTES.de.md       German
 
 ## Security model
 
+- The image installs BorgBackup from the signed [the-ab APT repository](https://the-ab.github.io/deb/) on amd64 and armhf. Other build architectures use the Debian package.
 - FastAPI, Starlette and all direct and transitive Python runtime dependencies are pinned and hash-locked for Linux amd64 and arm64.
 - Browser-side state-changing requests require the application header `X-BBM-Request: 1`; supplied `Origin` headers must match the effective manager URL.
 - Expensive password checks are rate-limited persistently per source address and per source/user pair without allowing a third party to globally lock a user account.
@@ -222,6 +223,8 @@ Supported modes depend on the installed Borg 1.x version and include unencrypted
 ### Storage guard
 
 A global storage guard can block new write operations when repository filesystem usage reaches a configured percentage. Managed repositories can override the global threshold and multiple repository mounts are evaluated independently. External SSH repositories can opt into a separate filesystem probe that runs before `borg create`, every 15 seconds while the backup is active, and once again when the job finishes. The probe is compatible with restricted SSH services such as Hetzner Storage Box: it invokes `df -m` directly without remote shell constructs, and relative repository locations may fall back to pathless `df -m` when the service rejects a path argument. If the configured threshold is reached Borg is stopped gracefully. With the external guard enabled, two consecutive probe failures also stop the job because the limit can no longer be enforced safely. External guards remain disabled by default after upgrade and require a remote account that permits the read-only `df -m` probe. Current filesystem usage is shown directly in the repository list.
+
+**External repositories.** The **Borg version on the server** setting offers **Default**, **1.2**, and **1.4**. Hetzner Storage Box supports the explicit paths `borg-1.2` and `borg-1.4`. After changing the setting, test the repository connection. [Hetzner documentation](https://docs.hetzner.com/storage/storage-box/access/access-ssh-rsync-borg/#borgbackup)
 
 ## Backup jobs
 
