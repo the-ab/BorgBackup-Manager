@@ -889,7 +889,7 @@ Detaillierte Komponenteninformationen stehen nur angemeldeten Administratoren ü
 
 ### Reproduzierbarer Sicherheitsbuild
 
-Der Docker-Build verwendet den festgeschriebenen Multi-Platform-Digest des offiziellen Python-Basisimages. `requirements.txt` enthält für alle direkten und transitiven Laufzeitpakete geprüfte SHA-256-Hashes der Linux-amd64- und Linux-arm64-Wheels; Pip installiert ausschließlich mit `--require-hashes`. Änderungen an Abhängigkeiten erfordern deshalb eine bewusste Aktualisierung von Versionen und Hashes.
+Der Docker-Build unterstützt Linux amd64, arm64 und armhf und verwendet den festgeschriebenen Multi-Platform-Digest des offiziellen Python-Basisimages. `requirements.txt` enthält die SHA-256-Hashes aller Laufzeitabhängigkeiten. Für armhf enthält die Datei zusätzlich die Hashes der benötigten Quellarchive. Die Build-Abhängigkeiten dafür stehen in `docker/requirements-armhf-build.txt`.
 
 ## 24. Docker-Diagnose
 

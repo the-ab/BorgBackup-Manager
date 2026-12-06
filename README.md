@@ -59,8 +59,8 @@ RELEASE_NOTES.de.md       German
 
 ## Security model
 
-- The image installs BorgBackup from the signed [the-ab APT repository](https://the-ab.github.io/deb/) on amd64 and armhf. Other build architectures use the Debian package.
-- FastAPI, Starlette and all direct and transitive Python runtime dependencies are pinned and hash-locked for Linux amd64 and arm64.
+- The image installs BorgBackup from the signed [the-ab APT repository](https://the-ab.github.io/deb/) on amd64, arm64, and armhf. Other build architectures use the Debian package.
+- FastAPI, Starlette and all direct and transitive Python runtime dependencies are pinned and hash-locked for Linux amd64, arm64, and armhf. The armhf build compiles a few dependencies from pinned source archives in a separate build stage.
 - Browser-side state-changing requests require the application header `X-BBM-Request: 1`; supplied `Origin` headers must match the effective manager URL.
 - Expensive password checks are rate-limited persistently per source address and per source/user pair without allowing a third party to globally lock a user account.
 - Sessions expire after 24 hours by default and after 60 minutes of inactivity. The idle timeout is configurable under **System → Settings → Session**; the absolute ceiling remains `BBM_SESSION_TTL_SECONDS`.

@@ -126,8 +126,8 @@ Nach der ersten Anmeldung muss das Passwort geändert werden. Danach wird das ve
 - Sitzungs-Cookies erhalten ein explizites Ablaufdatum; bei mehreren gleichnamigen alten und neuen Cookies akzeptiert der Manager den gültigen Sitzungseintrag statt einen veralteten Wert vorzuziehen
 - der Sitzungsstatus setzt einen gültigen Cookie mit den sicheren HTTPS-Attributen erneut; Proxy-Header werden ausschließlich von ausdrücklich vertrauten Proxy-Netzen berücksichtigt
 - `BBM_SESSION_COOKIE_SECURE=always` ist der sichere Standard; Proxy-Header werden nur von Netzen in `BBM_TRUSTED_PROXY_CIDRS` akzeptiert und Uvicorn vertraut ihnen nicht eigenständig
-- Das Image installiert BorgBackup auf amd64 und armhf aus dem signierten [the-ab-APT-Repository](https://the-ab.github.io/deb/). Für andere Build-Architekturen verwendet es das Debian-Paket.
-- Python-Abhängigkeiten sind vollständig aufgelöst und für Linux amd64/arm64 per SHA-256 gesperrt; das Docker-Basisimage ist zusätzlich über seinen Multi-Platform-Digest fixiert
+- Das Image installiert BorgBackup auf amd64, arm64 und armhf aus dem signierten [the-ab-APT-Repository](https://the-ab.github.io/deb/). Für andere Build-Architekturen verwendet es das Debian-Paket.
+- Python-Abhängigkeiten sind vollständig aufgelöst und für Linux amd64, arm64 und armhf per SHA-256 gesperrt. Der armhf-Build kompiliert einige Abhängigkeiten aus festgeschriebenen Quellarchiven in einer separaten Build-Stufe. Der Multi-Platform-Digest legt das Docker-Basisimage fest.
 - der aktuelle Standard-Cookiename lautet `bbm_session_v2`; individuell konfigurierte gültige Cookie-Namen bleiben möglich
 - nach der Anmeldung prüft die WebUI sofort mit einer zweiten Anfrage, ob der Browser den Cookie wirklich zurücksendet; ein Cookie-Problem wird daher direkt angezeigt und nicht erst nach einem Reload
 - zusätzlich erhält nur der aktuelle Browser-Tab einen serverseitig gehashten, an Sitzung und User-Agent gebundenen Reload-Schlüssel im `sessionStorage`; er wird nur verwendet, wenn der HttpOnly-Cookie beim Reload fehlt, und verschwindet beim Schließen des Tabs

@@ -9,5 +9,6 @@ Diese öffentliche technische Checkliste gehört zum Releasepaket. Diese Datei u
 - Lokale Konfiguration, Zugangsdaten, Datenbanken, Logs und Laufzeitverzeichnisse ausschließen.
 - SHA-256-Begleitdatei für das ZIP erzeugen und vor Auslieferung prüfen.
 - Image und ZIP aus demselben geprüften Quellcommit bauen und die Imageherkunft festhalten.
+- Image auf `linux/amd64`, `linux/arm64` und `linux/arm/v7` testen. Einen gemeinsamen Image-Index veröffentlichen, jede Plattform unter dem Versionstag explizit abrufen und den identischen Index-Digest von Versionstag und `latest` prüfen.
 - Installation und Update ab unterstützter Baseline einschließlich Sicherung und Wiederherstellung mit Wegwerfdaten prüfen.
 - Neue Version erst nach Funktionsprüfung und abgeschlossener Releaseprüfung veröffentlichen.

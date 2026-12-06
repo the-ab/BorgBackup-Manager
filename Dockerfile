@@ -1,5 +1,18 @@
-FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7
+FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS python-base
 
+FROM python-base AS python-dependencies
+WORKDIR /build
+COPY requirements.txt docker/requirements-armhf-build.txt ./
+RUN if [ "$(dpkg --print-architecture)" = armhf ]; then \
+        apt-get update -o APT::Update::Error-Mode=any \
+        && apt-get install -y --no-install-recommends build-essential libffi-dev \
+        && python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements-armhf-build.txt \
+        && python -m pip install --no-cache-dir --require-hashes --no-build-isolation --ignore-installed --prefix=/install -r requirements.txt; \
+    else \
+        python -m pip install --no-cache-dir --require-hashes --only-binary=:all: --prefix=/install -r requirements.txt; \
+    fi
+
+FROM python-base
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     BBM_DATA_DIR=/data
@@ -10,7 +23,7 @@ RUN apt-get update -o APT::Update::Error-Mode=any \
     && apt-get upgrade -y \
     && borg_package=borgbackup \
     && case "$(dpkg --print-architecture)" in \
-        amd64|armhf) \
+        amd64|arm64|armhf) \
             chmod 0644 /etc/apt/keyrings/the-ab-borgbackup.asc \
             && printf '%s\n' 'deb [signed-by=/etc/apt/keyrings/the-ab-borgbackup.asc] https://the-ab.github.io/deb/ stable borgbackup' \
                 > /etc/apt/sources.list.d/the-ab-borgbackup.list \
@@ -28,8 +41,7 @@ RUN apt-get update -o APT::Update::Error-Mode=any \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY requirements.txt ./
-RUN pip install --no-cache-dir --require-hashes -r requirements.txt
+COPY --from=python-dependencies /install/ /usr/local/
 COPY VERSION ./
 COPY README.md INSTALLATION.md RELEASE_NOTES.md RELEASE_NOTES.de.md ./
 COPY LICENSE NOTICE SECURITY.md CONTRIBUTING.md THIRD-PARTY-NOTICES.md ./
