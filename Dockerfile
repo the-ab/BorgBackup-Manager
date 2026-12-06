@@ -4,7 +4,7 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     BBM_DATA_DIR=/data
 
-COPY docker/the-ab-archive-keyring.asc /usr/share/keyrings/the-ab-borgbackup.asc
+COPY --chmod=0644 docker/the-ab-archive-keyring.asc /usr/share/keyrings/the-ab-borgbackup.asc
 
 RUN apt-get update -o APT::Update::Error-Mode=any \
     && apt-get upgrade -y \
