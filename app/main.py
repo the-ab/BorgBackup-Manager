@@ -155,6 +155,7 @@ from app.schemas import (
     ManagerCacheRestoreIn,
     ManagerClientCacheInspectIn,
     ManagerClientCacheRestoreIn,
+    BorgServerVersion,
     RepositoryIn,
     RepositoryImportIn,
     RepositoryOut,
@@ -270,6 +271,20 @@ def host_out(row: Host) -> HostOut:
     return HostOut.model_validate(row)
 
 
+BORG_SERVER_EXECUTABLES = {"default": "borg", "1.2": "borg-1.2", "1.4": "borg-1.4"}
+
+
+def _with_borg_server_version(environment: dict[str, str], version: BorgServerVersion | None) -> dict[str, str]:
+    if version is None:
+        return environment
+    environment = environment.copy()
+    if version == "default":
+        environment.pop("BORG_REMOTE_PATH", None)
+    else:
+        environment["BORG_REMOTE_PATH"] = BORG_SERVER_EXECUTABLES[version]
+    return environment
+
+
 def repo_out(row: Repository, *, mounts: list[Path] | None = None) -> RepositoryOut:
     repository_present = managed_repository_present(row)
     settings = load_settings()
@@ -311,9 +326,14 @@ def repo_out(row: Repository, *, mounts: list[Path] | None = None) -> Repository
         external_filesystem_parallel_identity(row.location, row.external_storage_path)
         if not row.storage_path else None
     )
+    environment = json.loads(row.extra_env_json or "{}")
+    remote_path = environment.get("BORG_REMOTE_PATH") or "borg"
+    server_version = None if row.storage_path else next(
+        (version for version, executable in BORG_SERVER_EXECUTABLES.items() if executable == remote_path), None
+    )
     return RepositoryOut(
         id=row.id, name=row.name, enabled=bool(row.enabled), location=row.location,
-        passphrase_env=None, extra_env=json.loads(row.extra_env_json or "{}"),
+        passphrase_env=None, extra_env=environment, borg_server_version=server_version,
         encryption_mode=row.encryption_mode,
         managed=bool(row.storage_path), initialized=row.initialized,
         repository_present=repository_present,
@@ -2575,7 +2595,8 @@ async def create_repository(data: RepositoryIn):
     with SessionLocal() as db:
         stored = db.get(Repository, row_id)
         if stored:
-            stored.extra_env_json = json.dumps(store_repository_environment(row_id, data.extra_env))
+            environment = store_repository_environment(row_id, data.extra_env)
+            stored.extra_env_json = json.dumps(_with_borg_server_version(environment, data.borg_server_version))
             db.commit()
 
     if data.managed and data.enabled:
@@ -2622,6 +2643,12 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         row.encryption_mode = data.encryption_mode
         row.storage_guard_enabled = data.storage_guard_enabled
         row.storage_guard_threshold_percent = data.storage_guard_threshold_percent
+        previous_environment = json.loads(row.extra_env_json or "{}")
+        environment = (
+            store_repository_environment(row_id, data.extra_env)
+            if "extra_env" in data.model_fields_set else previous_environment
+        )
+        environment = _with_borg_server_version(environment, data.borg_server_version)
         if not data.managed:
             next_location = data.location or row.location
             next_public_key = external_credentials.get("external_ssh_public_key")
@@ -2642,13 +2669,15 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
                 row.external_storage_error = None
             row.external_ssh_public_key = next_public_key
             row.external_host_fingerprint = next_fingerprint
-            if connection_changed:
+            previous_remote_path = previous_environment.get("BORG_REMOTE_PATH") or "borg"
+            remote_path = environment.get("BORG_REMOTE_PATH") or "borg"
+            if connection_changed or previous_remote_path != remote_path:
                 row.initialized = False
                 row.validation_error = None
                 row.validation_details = None
         if data.encryption_mode == "none":
             row.passphrase_env = None
-        row.extra_env_json = json.dumps(store_repository_environment(row_id, data.extra_env))
+        row.extra_env_json = json.dumps(environment)
         try:
             db.commit()
         except IntegrityError as exc:

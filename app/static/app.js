@@ -795,7 +795,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.4.2`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.4.3`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -3346,6 +3346,7 @@ function resetRepositoryForm() {
   const form = $('#repo-form'); form.reset(); form.elements.id.value = ''; form.elements.import_directory.value = '';
   form.elements.managed.disabled = false; form.elements.encryption_mode.disabled = false; form.elements.generate_external_ssh_key.checked = true; form.elements.scan_external_host_key.checked = true; form.elements.external_ssh_private_key.value = ''; form.elements.external_known_hosts.value = '';
   form.elements.storage_guard_mode.value = 'inherit'; form.elements.storage_guard_threshold_percent.value = ''; form.dataset.lastManagedMode = 'true';
+  form.elements.borg_server_version.querySelector('option[value=""]').hidden = true;
   $('#repo-form-title').textContent = 'Repository hinzufügen'; $('#cancel-repo-edit').classList.add('hidden');
   $('#repo-manager-key-info').classList.add('hidden'); $('#repo-manager-key-info').innerHTML = '';
   clearRepositoryStatus();
@@ -3357,6 +3358,10 @@ function editRepository(id) {
   const form = $('#repo-form');
   form.elements.id.value = repo.id; form.elements.import_directory.value = ''; form.elements.name.value = repo.name;
   form.elements.managed.value = String(repo.managed); form.elements.location.value = repo.managed ? '' : repo.location;
+  const serverVersion = form.elements.borg_server_version;
+  const customBorgPath = !repo.managed && repo.borg_server_version === null;
+  serverVersion.querySelector('option[value=""]').hidden = !customBorgPath;
+  serverVersion.value = customBorgPath ? '' : (repo.borg_server_version ?? 'default');
   form.elements.encryption_mode.value = repo.encryption_mode; form.elements.passphrase.value = ''; form.elements.keyfile.value = ''; form.elements.external_ssh_private_key.value = ''; form.elements.external_known_hosts.value = '';
   form.elements.generate_external_ssh_key.checked = false; form.elements.scan_external_host_key.checked = false;
   form.elements.storage_guard_mode.value = repo.storage_guard_enabled == null ? 'inherit' : (repo.storage_guard_enabled ? 'enabled' : 'disabled');
@@ -3459,6 +3464,7 @@ function toggleRepositoryMode() {
   const needsKeyfile = mode.startsWith('keyfile') && (importing || !managed) && !(editing && existingRepository?.has_keyfile);
   $('#repo-keyfile-field').classList.toggle('hidden', !mode.startsWith('keyfile') || (editing && existingRepository?.has_keyfile));
   form.elements.location.required = !managed;
+  form.elements.borg_server_version.disabled = managed;
   form.elements.external_ssh_private_key.disabled = managed || form.elements.generate_external_ssh_key.checked;
   form.elements.external_known_hosts.disabled = managed || form.elements.scan_external_host_key.checked;
   form.elements.passphrase.required = importing ? !unencrypted : managed && !unencrypted && !editing;
@@ -3570,7 +3576,7 @@ bindForm('#repo-form', (form) => {
   const guardEnabled = guardMode === 'inherit' ? null : guardMode === 'enabled';
   const guardThreshold = form.get('storage_guard_threshold_percent') ? +form.get('storage_guard_threshold_percent') : null;
   if (importDirectory) return api('/repositories/import', {method: 'POST', body: JSON.stringify({name: form.get('name'), enabled: true, directory_name: importDirectory, encryption_mode: encryption, passphrase: form.get('passphrase') || null, keyfile: form.get('keyfile') || null, storage_guard_enabled: guardEnabled, storage_guard_threshold_percent: guardThreshold})});
-  return api(id ? `/repositories/${id}` : '/repositories', {method: id ? 'PUT' : 'POST', body: JSON.stringify({name: form.get('name'), enabled: existing ? Boolean(existing.enabled) : true, managed, location: managed ? null : form.get('location'), external_ssh_private_key: managed ? null : (form.get('external_ssh_private_key') || null), external_known_hosts: managed ? null : (form.get('external_known_hosts') || null), generate_external_ssh_key: managed ? false : form.get('generate_external_ssh_key') === 'on', scan_external_host_key: managed ? false : form.get('scan_external_host_key') === 'on', encryption_mode: encryption, passphrase: form.get('passphrase') || null, keyfile: form.get('keyfile') || null, passphrase_env: null, extra_env: {}, storage_guard_enabled: guardEnabled, storage_guard_threshold_percent: guardThreshold})});
+  return api(id ? `/repositories/${id}` : '/repositories', {method: id ? 'PUT' : 'POST', body: JSON.stringify({name: form.get('name'), enabled: existing ? Boolean(existing.enabled) : true, managed, location: managed ? null : form.get('location'), external_ssh_private_key: managed ? null : (form.get('external_ssh_private_key') || null), external_known_hosts: managed ? null : (form.get('external_known_hosts') || null), generate_external_ssh_key: managed ? false : form.get('generate_external_ssh_key') === 'on', scan_external_host_key: managed ? false : form.get('scan_external_host_key') === 'on', encryption_mode: encryption, passphrase: form.get('passphrase') || null, keyfile: form.get('keyfile') || null, passphrase_env: null, borg_server_version: managed ? undefined : (form.get('borg_server_version') || undefined), storage_guard_enabled: guardEnabled, storage_guard_threshold_percent: guardThreshold})});
 }, ['dashboard', 'repositories', 'jobs']);
 
 bindForm('#job-form', (form) => {

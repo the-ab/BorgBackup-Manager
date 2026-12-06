@@ -166,7 +166,7 @@ def test_container_and_dependency_hardening_is_present():
     sshd = (root / "docker" / "sshd_config").read_text(encoding="utf-8")
     compose = (root / "compose.yaml").read_text(encoding="utf-8")
     requirements = (root / "requirements.txt").read_text(encoding="utf-8")
-    assert dockerfile.startswith("FROM python:3.13.18-slim-trixie@sha256:7249d55")
+    assert dockerfile.startswith("FROM python:3.13.18-slim-trixie@sha256:168d3a5d")
     assert "fastapi==0.139.2" in requirements
     assert "starlette==1.3.1" in requirements
     assert "--hash=sha256:" in requirements

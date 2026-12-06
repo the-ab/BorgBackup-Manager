@@ -1,6 +1,6 @@
-# BorgBackup Manager 1.4.2
+# BorgBackup Manager 1.4.3
 
-Version 1.4.2 is available as an update ZIP and prebuilt GHCR image from the same release commit.
+Version 1.4.3 is available as an update ZIP and prebuilt GHCR image from the same release commit.
 
 BorgBackup Manager is a self-hosted web interface for centrally operating BorgBackup 1.x across multiple Linux devices. It manages devices, repositories, backup jobs, schedules, archives, restores, execution history, notifications, users and encrypted manager backups. Source devices do not need their own backup scripts or local cron jobs.
 
@@ -19,7 +19,7 @@ German documentation is available in [`README.de.md`](README.de.md). Installatio
 - Managed-repository service: integrated OpenSSH with restricted `borg serve`
 - Persistent application data: `/docker_data/borgbackup-manager/data` by default
 - Persistent managed repositories: `/docker_data/borgbackup-manager/repositories` by default
-- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.4.2`
+- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.4.3`
 - Local source build: `borgbackup-manager:latest`
 - Default timezone: `Europe/Berlin`
 - Container name: `borgbackup-manager`
@@ -42,7 +42,7 @@ BorgBackup-Manager/
 Only the ZIP filename contains the version, for example:
 
 ```text
-BorgBackup-Manager-1.4.2.zip
+BorgBackup-Manager-1.4.3.zip
 ```
 
 The documentation naming convention is:
@@ -59,7 +59,8 @@ RELEASE_NOTES.de.md       German
 
 ## Security model
 
-- FastAPI, Starlette and all direct and transitive Python runtime dependencies are pinned and hash-locked for Linux amd64 and arm64.
+- The image installs BorgBackup from the signed [the-ab APT repository](https://the-ab.github.io/deb/) on amd64, arm64, and armhf. Other build architectures use the Debian package.
+- FastAPI, Starlette and all direct and transitive Python runtime dependencies are pinned and hash-locked for Linux amd64, arm64, and armhf. The armhf build compiles a few dependencies from pinned source archives in a separate build stage.
 - Browser-side state-changing requests require the application header `X-BBM-Request: 1`; supplied `Origin` headers must match the effective manager URL.
 - Expensive password checks are rate-limited persistently per source address and per source/user pair without allowing a third party to globally lock a user account.
 - Sessions expire after 24 hours by default and after 60 minutes of inactivity. The idle timeout is configurable under **System → Settings → Session**; the absolute ceiling remains `BBM_SESSION_TTL_SECONDS`.
@@ -222,6 +223,8 @@ Supported modes depend on the installed Borg 1.x version and include unencrypted
 ### Storage guard
 
 A global storage guard can block new write operations when repository filesystem usage reaches a configured percentage. Managed repositories can override the global threshold and multiple repository mounts are evaluated independently. External SSH repositories can opt into a separate filesystem probe that runs before `borg create`, every 15 seconds while the backup is active, and once again when the job finishes. The probe is compatible with restricted SSH services such as Hetzner Storage Box: it invokes `df -m` directly without remote shell constructs, and relative repository locations may fall back to pathless `df -m` when the service rejects a path argument. If the configured threshold is reached Borg is stopped gracefully. With the external guard enabled, two consecutive probe failures also stop the job because the limit can no longer be enforced safely. External guards remain disabled by default after upgrade and require a remote account that permits the read-only `df -m` probe. Current filesystem usage is shown directly in the repository list.
+
+**External repositories.** The **Borg version on the server** setting offers **Default**, **1.2**, and **1.4**. Hetzner Storage Box supports the explicit paths `borg-1.2` and `borg-1.4`. After changing the setting, test the repository connection. [Hetzner documentation](https://docs.hetzner.com/storage/storage-box/access/access-ssh-rsync-borg/#borgbackup)
 
 ## Backup jobs
 
@@ -419,7 +422,7 @@ Two separate deployment paths are provided.
 
 ```bash
 cd /opt
-unzip /path/BorgBackup-Manager-1.4.2.zip
+unzip /path/BorgBackup-Manager-1.4.3.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh recovery.sh restore-backup.sh
 bash install.sh
@@ -467,7 +470,7 @@ docker compose up -d
 
 `/data/exports` remains reserved for temporary TAR.GZ downloads; real mounts are kept separately below `/archive-mounts` and propagated to the host path.
 
-The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.4.2` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
+The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.4.3` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
 
 Default endpoints and paths:
 
@@ -477,23 +480,23 @@ Repository SSH:  SERVER:2222
 Data:            /docker_data/borgbackup-manager/data
 Repositories:    /docker_data/borgbackup-manager/repositories
 Local build:     borgbackup-manager:latest
-GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.4.2
+GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.4.3
 Container:       borgbackup-manager
 ```
 
 ## Update
 
-BorgBackup Manager v1.4.2 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
+BorgBackup Manager v1.4.3 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
 
 Before updating from v1.3.5, create and verify a fresh encrypted manager backup, verify the release ZIP and SHA-256 file, then run the normal updater. A separate database cleanup or manual table removal is not required for a normally running v1.3.5 installation:
 
 ```bash
 bash update.sh \
-  --file updates/BorgBackup-Manager-1.4.2.zip \
+  --file updates/BorgBackup-Manager-1.4.3.zip \
   --sha256 <SHA-256>
 ```
 
-An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.4.2 installation and restore a supported manager backup created by v1.3.5 or newer. v1.4.2 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
+An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.4.3 installation and restore a supported manager backup created by v1.3.5 or newer. v1.4.3 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
 
 ## Recovery
 

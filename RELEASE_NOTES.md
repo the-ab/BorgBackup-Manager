@@ -1,5 +1,13 @@
 # Release Notes
 
+## v1.4.3 — Borg server selection, security updates, and ARM images
+Released: December 6, 2026
+
+- External repositories offer Default, 1.2, and 1.4 as Borg server versions and retain the selection when reopened for editing. Recheck the connection after changing the setting.
+- The container ships BorgBackup 1.4.5 from the signed [the-ab APT repository](https://the-ab.github.io/deb/). The same GHCR tag supports linux/amd64, linux/arm64, and linux/arm/v7.
+- Refreshed official Python base image and available Debian Trixie updates applied at build time. The image includes Debian OpenSSL 3.5.10, OpenSSL 4.1.1 in `cryptography 51.0.1`, and llhttp 9.4.3 in `httptools 0.9.0`.
+- The update ZIP with its SHA-256 file and the GHCR tags `v1.4.3` and `latest` use the same release commit.
+
 ## v1.4.2 — NFS checks during backups
 Released: November 29, 2026
 

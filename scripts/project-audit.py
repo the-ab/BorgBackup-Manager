@@ -556,6 +556,8 @@ def audit_docker_sources() -> None:
         except ValueError as exc:
             error(f"Invalid Docker COPY line: {line}: {exc}")
             continue
+        if any(part.startswith("--from=") for part in parts[1:-1]):
+            continue
         sources = [part for part in parts[1:-1] if not part.startswith("--")]
         for source in sources:
             if any(token in source for token in "*?["):

@@ -1,12 +1,39 @@
-FROM python:3.13.18-slim-trixie@sha256:7249d5587b78209a006dc4a3b5340678f84ea729239193aa559962cd8c1fce50
+FROM python:3.13.18-slim-trixie@sha256:168d3a5d10f2152f8e8d77b6843ac82c22a846cfefeef7afdf9aa630404e82a7 AS python-base
 
+FROM python-base AS python-dependencies
+WORKDIR /build
+COPY requirements.txt docker/requirements-armhf-build.txt ./
+RUN if [ "$(dpkg --print-architecture)" = armhf ]; then \
+        apt-get update -o APT::Update::Error-Mode=any \
+        && apt-get install -y --no-install-recommends build-essential libffi-dev \
+        && python -m pip install --no-cache-dir --require-hashes --only-binary=:all: -r requirements-armhf-build.txt \
+        && python -m pip install --no-cache-dir --require-hashes --no-build-isolation --ignore-installed --prefix=/install -r requirements.txt; \
+    else \
+        python -m pip install --no-cache-dir --require-hashes --only-binary=:all: --prefix=/install -r requirements.txt; \
+    fi
+
+FROM python-base
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     BBM_DATA_DIR=/data
 
-RUN apt-get update \
+COPY docker/the-ab-archive-keyring.asc /etc/apt/keyrings/the-ab-borgbackup.asc
+
+RUN apt-get update -o APT::Update::Error-Mode=any \
     && apt-get upgrade -y \
-    && apt-get install -y --no-install-recommends openssh-client openssh-server openssl borgbackup fuse3 python3-pyfuse3 util-linux tzdata \
+    && borg_package=borgbackup \
+    && case "$(dpkg --print-architecture)" in \
+        amd64|arm64|armhf) \
+            chmod 0644 /etc/apt/keyrings/the-ab-borgbackup.asc \
+            && printf '%s\n' 'deb [signed-by=/etc/apt/keyrings/the-ab-borgbackup.asc] https://the-ab.github.io/deb/ stable borgbackup' \
+                > /etc/apt/sources.list.d/the-ab-borgbackup.list \
+            && apt-get update -o APT::Update::Error-Mode=any \
+            && package_version="$(apt-cache madison borgbackup | awk '($5 == "https://the-ab.github.io/deb" || $5 == "https://the-ab.github.io/deb/") && $6 == "stable/borgbackup" {print $3; exit}')" \
+            && test -n "$package_version" \
+            && borg_package="borgbackup=$package_version" ;; \
+        *) echo "Using Debian BorgBackup on $(dpkg --print-architecture)" ;; \
+    esac \
+    && apt-get install -y --no-install-recommends openssh-client openssh-server openssl "$borg_package" fuse3 python3-pyfuse3 util-linux tzdata \
     && borg_version="$(borg --version 2>/dev/null | sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n1)" \
     && test -n "$borg_version" \
     && dpkg --compare-versions "$borg_version" ge 1.4.0 \
@@ -14,8 +41,7 @@ RUN apt-get update \
     && rm -rf /var/lib/apt/lists/*
 
 WORKDIR /app
-COPY requirements.txt ./
-RUN pip install --no-cache-dir --require-hashes -r requirements.txt
+COPY --from=python-dependencies /install/ /usr/local/
 COPY VERSION ./
 COPY README.md INSTALLATION.md RELEASE_NOTES.md RELEASE_NOTES.de.md ./
 COPY LICENSE NOTICE SECURITY.md CONTRIBUTING.md THIRD-PARTY-NOTICES.md ./

@@ -6,27 +6,27 @@
 <meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>BorgBackup Manager</title>
 <meta content="#174c46" name="theme-color"/>
-<link href="/static/favicon.svg?v=1.4.2" rel="icon" type="image/svg+xml"/>
-<script src="/static/theme-init.js?v=1.4.2"></script>
-<link href="/static/style.css?v=1.4.2" rel="stylesheet"/>
+<link href="/static/favicon.svg?v=1.4.3" rel="icon" type="image/svg+xml"/>
+<script src="/static/theme-init.js?v=1.4.3"></script>
+<link href="/static/style.css?v=1.4.3" rel="stylesheet"/>
 </head>
 <body>
 <div class="login-shell" id="login">
 <form class="login-card" id="login-form">
-<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.4.2"/>
+<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.4.3"/>
 <p class="eyebrow">BorgBackup Manager</p>
 <h1>Zentrale für deine Backups.</h1>
 <label>Benutzername<input autocomplete="username" autofocus="" id="login-username" required="" type="text"/></label>
 <label>Passwort<input autocomplete="current-password" id="login-password" required="" type="password"/></label>
 <label class="hidden" id="login-second-factor-field">2FA-Code oder Wiederherstellungscode<input autocomplete="one-time-code" id="login-second-factor" maxlength="32" type="text"/><small>Authenticator-Code oder einmaligen Wiederherstellungscode eingeben.</small></label>
 <button type="submit">Verwaltung öffnen</button>
-<p class="login-version">Version <b id="login-version">v1.4.2</b></p>
+<p class="login-version">Version <b id="login-version">v1.4.3</b></p>
 <p class="error" id="login-error"></p>
 </form>
 </div>
 <div class="app-shell hidden" id="app">
 <aside>
-<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.4.2"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
+<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.4.3"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
 <nav id="main-navigation">
 <span class="nav-label">Betrieb</span>
 <button class="active" data-view="dashboard">Übersicht</button>
@@ -157,6 +157,13 @@
 <p class="hint" id="repo-storage-guard-help">Verwaltete Repositorys werden lokal geprüft. Externe SSH-Repositorys können per separater <code>df</code>-Abfrage überwacht werden; bei aktivierter Sperre wird vor dem Backup und während eines laufenden Jobs alle 15 Sekunden geprüft. Eine leere eigene Grenze übernimmt den globalen Prozentwert.</p>
 <div class="hidden repository-external-fields" id="repo-external-fields">
 <label>URL des vorhandenen Borg-Repositorys<input name="location" placeholder="ssh://u123456@u123456.your-storagebox.de:23/./borg-repository"/></label>
+<label>Borg-Version auf dem Server<select name="borg_server_version" aria-describedby="repo-borg-server-version-help">
+<option value="default">Standard</option>
+<option value="1.2">1.2</option>
+<option value="1.4">1.4</option>
+<option value="" disabled hidden>Vorhandener benutzerdefinierter Borg-Pfad</option>
+</select></label>
+<p class="hint" id="repo-borg-server-version-help">Beim Standard wählt der Server seine voreingestellte Version. Nach einer Änderung die Verbindung prüfen.</p>
 <p class="notice">„Hinzufügen“ initialisiert oder überschreibt das externe Repository nicht. Der Manager speichert ausschließlich die Verbindungskonfiguration und öffnet das vorhandene Repository später mit <code>borg info</code>/<code>borg list</code>.</p>
 <div class="repository-form-grid ssh-options">
 <label class="check"><input checked="" name="generate_external_ssh_key" type="checkbox"/> Eigenen Ed25519-Schlüssel im Manager erzeugen</label>
@@ -575,6 +582,6 @@
 </dialog>
 </main>
 </div>
-<script src="/static/i18n.js?v=1.4.2"></script><script src="/static/app.js?v=1.4.2"></script>
+<script src="/static/i18n.js?v=1.4.3"></script><script src="/static/app.js?v=1.4.3"></script>
 </body>
 </html>
