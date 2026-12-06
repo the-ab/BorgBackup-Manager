@@ -4,14 +4,15 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     BBM_DATA_DIR=/data
 
-COPY --chmod=0644 docker/the-ab-archive-keyring.asc /usr/share/keyrings/the-ab-borgbackup.asc
+COPY docker/the-ab-archive-keyring.asc /etc/apt/keyrings/the-ab-borgbackup.asc
 
 RUN apt-get update -o APT::Update::Error-Mode=any \
     && apt-get upgrade -y \
     && borg_package=borgbackup \
     && case "$(dpkg --print-architecture)" in \
         amd64|armhf) \
-            printf '%s\n' 'deb [signed-by=/usr/share/keyrings/the-ab-borgbackup.asc] https://the-ab.github.io/deb/ stable borgbackup' \
+            chmod 0644 /etc/apt/keyrings/the-ab-borgbackup.asc \
+            && printf '%s\n' 'deb [signed-by=/etc/apt/keyrings/the-ab-borgbackup.asc] https://the-ab.github.io/deb/ stable borgbackup' \
                 > /etc/apt/sources.list.d/the-ab-borgbackup.list \
             && apt-get update -o APT::Update::Error-Mode=any \
             && package_version="$(apt-cache madison borgbackup | awk '($5 == "https://the-ab.github.io/deb" || $5 == "https://the-ab.github.io/deb/") && $6 == "stable/borgbackup" {print $3; exit}')" \
