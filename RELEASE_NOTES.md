@@ -1,5 +1,12 @@
 # Release Notes
 
+## v1.4.4 — Debian security maintenance
+
+- Updated Debian Trixie runtime packages, including the glibc security fix in [DSA-6693-1](https://security-tracker.debian.org/tracker/DSA-6693-1) (CVE-2026-136270).
+- The update ZIP and multi-platform GHCR image use the same release source.
+- Corrected the Compose documentation: the host `.env` supplies Compose variables but is not mounted into the container.
+
+
 ## v1.4.3 — Borg server selection, security updates, and ARM images
 Released: December 6, 2026
 

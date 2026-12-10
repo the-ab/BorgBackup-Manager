@@ -1,6 +1,6 @@
 # BorgBackup Manager — `.env` for the GHCR deployment
 
-Version v1.4.3 is published as an update ZIP and a prebuilt GHCR image from the same release commit.
+Version v1.4.4 is published as an update ZIP and a prebuilt GHCR image from the same release commit.
 
 This guide documents the `.env` configuration used together with the `compose.yaml` in this directory for a standalone deployment from the published container image.
 
@@ -24,7 +24,7 @@ sudo chmod 600 .env
 sudo editor .env
 ```
 
-The `.env` file must remain next to `compose.yaml`. It is mounted read-only into the container so current host settings can be included in verified manager backups. Do not store unrelated secrets in it, and restrict read access to administrators.
+Keep the host `.env` next to `compose.yaml`. Compose uses it to resolve variables but does not mount the file into the container. Keep a separate protected copy of your deployment settings.
 
 ## What must be configured?
 
@@ -38,7 +38,7 @@ The `.env` file must remain next to `compose.yaml`. It is mounted read-only into
 
 | Variable | Default | Purpose |
 |---|---:|---|
-| `BBM_IMAGE_TAG` | `latest` | GHCR tag to deploy. Pin a release such as `v1.4.3` for reproducible installations. |
+| `BBM_IMAGE_TAG` | `latest` | GHCR tag to deploy. Pin a release such as `v1.4.4` for reproducible installations. |
 | `TZ` | `Europe/Berlin` | Time zone used by the Web UI, schedules, and Borg processes. Use a valid IANA time-zone name. |
 | `BBM_HTTPS_PORT` | `8443` | HTTPS Web UI port published on the Docker host. |
 | `BBM_REPOSITORY_SSH_PORT` | `2222` | SSH port published on the Docker host for Borg repository access. |
@@ -61,13 +61,13 @@ BBM_IMAGE_TAG=latest
 `latest` follows the most recently published image. Prefer a fixed release for controlled deployments:
 
 ```dotenv
-BBM_IMAGE_TAG=v1.4.3
+BBM_IMAGE_TAG=v1.4.4
 ```
 
 This selects:
 
 ```text
-ghcr.io/the-ab/borgbackup-manager:v1.4.3
+ghcr.io/the-ab/borgbackup-manager:v1.4.4
 ```
 
 ## Network and TLS

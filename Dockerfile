@@ -34,6 +34,7 @@ RUN apt-get update -o APT::Update::Error-Mode=any \
         *) echo "Using Debian BorgBackup on $(dpkg --print-architecture)" ;; \
     esac \
     && apt-get install -y --no-install-recommends openssh-client openssh-server openssl "$borg_package" fuse3 python3-pyfuse3 util-linux tzdata \
+    && dpkg --compare-versions "$(dpkg-query -W -f='${Version}' libc6)" ge 2.41-12+deb13u6 \
     && borg_version="$(borg --version 2>/dev/null | sed -n 's/.*\([0-9][0-9]*\.[0-9][0-9]*\.[0-9][0-9]*\).*/\1/p' | head -n1)" \
     && test -n "$borg_version" \
     && dpkg --compare-versions "$borg_version" ge 1.4.0 \
