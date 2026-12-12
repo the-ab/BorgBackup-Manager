@@ -1441,74 +1441,147 @@ def prepare_full_backup_restore(path: Path, passphrase: str | None = None) -> tu
         raise
 
 
-def apply_prepared_restore(staging: Path) -> None:
-    """Apply a prepared backup, rolling back filesystem errors.
+def _sync_directory(path: Path) -> None:
+    fd = os.open(path, os.O_RDONLY | os.O_DIRECTORY)
+    try:
+        os.fsync(fd)
+    finally:
+        os.close(fd)
 
-    The caller must quiesce database users before applying. This protects
-    against copy/rename failures, not power loss or concurrent writers.
-    """
+
+def _present(path: Path) -> bool:
+    return path.exists() or path.is_symlink()
+
+
+def _undo_exchange(transaction: Path) -> None:
+    """Replayable even if a second interruption occurs during rollback."""
+    plan = json.loads((transaction / "exchange.json").read_text())
+    allowed = {*RESTORE_COMPONENTS, "manager.db-wal", "manager.db-shm"}
+    if not isinstance(plan, dict) or not plan or any(
+        name not in allowed or type(existed) is not bool for name, existed in plan.items()
+    ):
+        raise RuntimeError("Ungültiges Wiederherstellungsjournal")
+    for name, existed in reversed(list(plan.items())):
+        old, new, target = transaction / "old" / name, transaction / "new" / name, DATA_DIR / name
+        if not _present(old) and existed:
+            if not _present(target):
+                raise RuntimeError("Originaldatei fehlt beim Rücksetzen")
+            continue
+        if _present(target):
+            target.replace(new)
+        if existed:
+            old.replace(target)
+    _sync_directory(DATA_DIR)
+    _sync_directory(transaction / "old")
+    _sync_directory(transaction / "new")
+
+
+def _close_exchange(transaction: Path) -> None:
+    # Remove the journal atomically before deleting old files. Never replay
+    # a committed exchange, even when cleanup itself is interrupted.
+    os.replace(transaction / "exchange.json", transaction / "closed")
+    _sync_directory(transaction)
+
+
+def stage_offline_restore(staging: Path) -> None:
+    """Hand off only a validated, locally prepared tree to the next start."""
+    pending = DATA_DIR / ".restore-pending"
+    if _present(pending):
+        raise ValueError("Eine Wiederherstellung ist bereits vorbereitet")
+    os.replace(staging, pending)
+    try:
+        _sync_directory(DATA_DIR)
+    except OSError:
+        os.replace(pending, staging)
+        raise
+
+
+def recover_pending_restore() -> None:
+    """Run before database initialization, key loading, SSH and scheduling."""
+    for transaction in DATA_DIR.glob(".restore-transaction-*"):
+        if transaction.is_symlink() or not transaction.is_dir():
+            raise RuntimeError("Ungültiges Wiederherstellungsverzeichnis")
+        if (transaction / "exchange.json").exists():
+            _undo_exchange(transaction)
+            _close_exchange(transaction)
+            print("BBM: Unterbrochene Wiederherstellung zurückgesetzt.", flush=True)
+        if (transaction / "closed").exists() or (transaction / "preparing").exists():
+            shutil.rmtree(transaction)
+        elif (transaction / "old").exists() and any((transaction / "old").iterdir()):
+            raise RuntimeError("Nicht abgeschlossene ältere Wiederherstellung. Originaldateien prüfen.")
+    pending = DATA_DIR / ".restore-pending"
+    if not _present(pending):
+        return
+    if pending.is_symlink() or not (pending / "data").is_dir():
+        raise RuntimeError("Vorbereitete Wiederherstellung ist unvollständig")
+    try:
+        apply_prepared_restore(pending)
+    except (OSError, ValueError):
+        # A failed rollback raises RuntimeError instead and keeps the original
+        # files and journal intact. Do not initialize any service in that case.
+        if _present(pending) or any(DATA_DIR.glob(".restore-transaction-*/exchange.json")):
+            raise
+        print("BBM: Wiederherstellung fehlgeschlagen. Vorheriger Stand bleibt aktiv.", flush=True)
+    else:
+        print("BBM: Wiederherstellung erfolgreich abgeschlossen.", flush=True)
+
+
+def apply_prepared_restore(staging: Path) -> None:
+    """Offline only. Persist a reversible plan before the first live rename."""
     source = staging / "data"
     if not source.is_dir():
         raise ValueError("Vorbereitete Wiederherstellung enthält keine Daten")
     DATA_DIR.mkdir(parents=True, exist_ok=True)
     transaction = Path(mkdtemp(prefix=".restore-transaction-", dir=DATA_DIR))
-    incoming_root = transaction / "new"
-    original_root = transaction / "old"
-    incoming_root.mkdir()
-    original_root.mkdir()
-    changed: list[str] = []
-    installed: set[str] = set()
-    keep_transaction = False
+    incoming_root, original_root = transaction / "new", transaction / "old"
     try:
-        # Finish every potentially expensive copy before touching live data.
-        components = []
-        for component in RESTORE_COMPONENTS:
-            incoming = source / component
-            if not incoming.exists():
-                if component == "notifications.json":
-                    components.append(component)
-                continue
-            prepared = incoming_root / component
-            if incoming.is_dir():
-                shutil.copytree(incoming, prepared, copy_function=shutil.copy2)
-            else:
-                shutil.copy2(incoming, prepared)
-            components.append(component)
-        # Preserve SQLite sidecars together with the original database until
-        # the entire exchange succeeds, including optional-file removals.
+        (transaction / "preparing").touch()
+        original_root.mkdir()
+        if staging == DATA_DIR / ".restore-pending":
+            # Same filesystem. Consume the request once, before touching live files.
+            os.replace(staging, transaction / "request")
+            os.replace(transaction / "request" / "data", incoming_root)
+        else:
+            incoming_root.mkdir()
+            for component in RESTORE_COMPONENTS:
+                incoming = source / component
+                if incoming.is_dir():
+                    shutil.copytree(incoming, incoming_root / component, copy_function=shutil.copy2)
+                elif incoming.exists():
+                    shutil.copy2(incoming, incoming_root / component)
+        components = [name for name in RESTORE_COMPONENTS
+                      if (incoming_root / name).exists() or name == "notifications.json"]
         if "manager.db" in components:
             components.extend(("manager.db-wal", "manager.db-shm"))
+        plan = {name: _present(DATA_DIR / name) for name in components}
+        with (transaction / "preparing").open("w") as stream:
+            json.dump(plan, stream)
+            stream.flush()
+            os.fsync(stream.fileno())
+        os.replace(transaction / "preparing", transaction / "exchange.json")
+        _sync_directory(transaction)
+        _sync_directory(DATA_DIR)
         try:
-            for component in components:
-                target = DATA_DIR / component
-                prepared = incoming_root / component
-                if target.exists() or target.is_symlink():
-                    target.replace(original_root / component)
-                changed.append(component)
-                if prepared.exists():
+            for name, existed in plan.items():
+                target, prepared = DATA_DIR / name, incoming_root / name
+                if existed:
+                    target.replace(original_root / name)
+                if name not in {"manager.db-wal", "manager.db-shm"} and prepared.exists():
                     prepared.replace(target)
-                    installed.add(component)
+            for directory in (original_root, incoming_root, DATA_DIR):
+                _sync_directory(directory)
         except BaseException:
-            rollback_errors = []
-            for component in reversed(changed):
-                target = DATA_DIR / component
-                original = original_root / component
-                try:
-                    if component in installed:
-                        target.replace(incoming_root / component)
-                    if original.exists() or original.is_symlink():
-                        original.replace(target)
-                except OSError as exc:
-                    rollback_errors.append(exc)
-            if rollback_errors:
-                keep_transaction = True
+            try:
+                _undo_exchange(transaction)
+                _close_exchange(transaction)
+            except Exception as exc:
                 raise RuntimeError(
-                    "Wiederherstellung und Rücksetzen fehlgeschlagen; "
-                    f"gesicherte Originaldateien unter {original_root}"
-                ) from rollback_errors[0]
+                    f"Wiederherstellung und Rücksetzen fehlgeschlagen. Originaldateien unter {original_root}"
+                ) from exc
             raise
+        _close_exchange(transaction)
     finally:
-        if not keep_transaction:
+        if not (transaction / "exchange.json").exists():
             shutil.rmtree(transaction, ignore_errors=True)
     shutil.rmtree(staging, ignore_errors=True)
 

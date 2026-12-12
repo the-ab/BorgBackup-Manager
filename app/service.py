@@ -248,9 +248,22 @@ def _repository_chain_snapshot() -> tuple[dict[str, dict[str, object]], dict[int
     return active, tokens
 
 
+def execution_tasks_active() -> bool:
+    with _active_run_lock:
+        return bool(_executing_run_ids) or any(
+            isinstance(task, asyncio.Task) and not task.done() and not task.get_loop().is_closed()
+            for task in (*_active_run_tasks.values(), *_maintenance_chain_tasks)
+        )
+
+
 def _track_maintenance_task(task: asyncio.Task) -> None:
-    _maintenance_chain_tasks.add(task)
-    task.add_done_callback(_maintenance_chain_tasks.discard)
+    def finished(completed):
+        with _active_run_lock:
+            _maintenance_chain_tasks.discard(completed)
+
+    with _active_run_lock:
+        _maintenance_chain_tasks.add(task)
+    task.add_done_callback(finished)
 
 
 def trust_host_key(line: str) -> None:
