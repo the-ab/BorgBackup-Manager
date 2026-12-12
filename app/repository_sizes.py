@@ -8,7 +8,9 @@ from app.config import REPOSITORY_ROOT
 from app.database import SessionLocal
 from app.models import Repository
 from app.repository_io import bounded_size_scan
-from app.size_scan import directory_size as directory_size
+import app.size_scan as size_scan
+
+directory_size = size_scan.directory_size
 
 # Only a hint for the UI. A failed scan never overwrites stored values or time.
 _stale_sizes: set[int] = set()
@@ -76,7 +78,7 @@ def managed_repository_filesystem_size(repository_id: int) -> int:
             raise ValueError("Lokale Größenberechnung ist nur für verwaltete Repositories verfügbar")
         path = Path(repository.storage_path)
     try:
-        return bounded_size_scan(str(Path(__file__).with_name("size_scan.py")), REPOSITORY_ROOT, path)
+        return bounded_size_scan(size_scan.__file__, REPOSITORY_ROOT, path)
     except (OSError, ValueError):
         _stale_sizes.add(repository_id)
         raise

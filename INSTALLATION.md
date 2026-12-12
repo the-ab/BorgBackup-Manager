@@ -1,4 +1,4 @@
-# Installation and Operations — BorgBackup Manager 1.4.4
+# Installation and Operations — BorgBackup Manager 1.4.5
 
 German instructions are available in [`INSTALLATION.de.md`](INSTALLATION.de.md).
 
@@ -20,7 +20,7 @@ The container is based on Debian 13 Trixie and includes Borg 1.4.x.
 The ZIP filename contains the version while the directory inside does not:
 
 ```text
-BorgBackup-Manager-1.4.4.zip
+BorgBackup-Manager-1.4.5.zip
 `-- BorgBackup-Manager/
 ```
 
@@ -28,7 +28,7 @@ Install under `/opt`:
 
 ```bash
 cd /opt
-unzip /path/BorgBackup-Manager-1.4.4.zip
+unzip /path/BorgBackup-Manager-1.4.5.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh recovery.sh restore-backup.sh
 ```
@@ -36,7 +36,7 @@ chmod +x install.sh update.sh recovery.sh restore-backup.sh
 Verify the checksum before installation:
 
 ```bash
-sha256sum -c /path/BorgBackup-Manager-1.4.4.zip.sha256
+sha256sum -c /path/BorgBackup-Manager-1.4.5.zip.sha256
 ```
 
 ## 3. Guided installation
@@ -119,7 +119,7 @@ docker compose ps
 docker compose logs --tail=200 borg-manager
 ```
 
-`BBM_IMAGE_TAG=latest` selects `ghcr.io/the-ab/borgbackup-manager:latest`. Pin `BBM_IMAGE_TAG=v1.4.4` for a controlled and reproducible release. Update an image-only deployment by changing the tag when required, running `docker compose pull`, and recreating it with `docker compose up -d`; persistent host paths remain unchanged.
+`BBM_IMAGE_TAG=latest` selects `ghcr.io/the-ab/borgbackup-manager:latest`. Pin `BBM_IMAGE_TAG=v1.4.5` for a controlled and reproducible release. Update an image-only deployment by changing the tag when required, running `docker compose pull`, and recreating it with `docker compose up -d`; persistent host paths remain unchanged.
 
 During first start the entrypoint checks `/repositories` using `BBM_BORG_UID` and `BBM_BORG_GID`. If the mount is empty and is owned by `root` only because Docker created the host directory, only the mount root is assigned to the configured UID/GID and receives owner read/write/execute access. The entrypoint never runs recursive `chown` on repositories. Existing non-empty data therefore requires correct host ownership, group permissions or ACLs. NFS deployments with `root_squash` must configure matching numeric UID/GID or server-side permissions.
 
@@ -558,17 +558,17 @@ System diagnostics include repository filesystem usage, Web-user permissions, SS
 
 ### Supported baseline
 
-v1.4.4 keeps v1.3.5 as the one-time backward-compatibility cutoff. Every regularly started v1.3.5 installation can update directly. Historical update helpers, additive pre-v1.3.5 schema migrations, old public API aliases and obsolete backup formats are no longer included.
+v1.4.5 keeps v1.3.5 as the one-time backward-compatibility cutoff. Every regularly started v1.3.5 installation can update directly. Historical update helpers, additive pre-v1.3.5 schema migrations, old public API aliases and obsolete backup formats are no longer included.
 
 Before updating, create and verify a fresh encrypted manager backup and verify the new ZIP with its SHA-256 file. A separate cleanup or manual SQLite command is not required for a normally running v1.3.5 installation. Then run:
 
 ```bash
 bash update.sh \
-  --file updates/BorgBackup-Manager-1.4.4.zip \
+  --file updates/BorgBackup-Manager-1.4.5.zip \
   --sha256 <SHA-256>
 ```
 
-The updater rejects a source version below v1.3.5. At startup, v1.4.4 accepts every complete v1.3.5 manager and security schema, creates restricted safety copies, copies all current tables into the exact current schema, verifies row counts, SHA-256 content digests, foreign keys and SQLite integrity, and only then removes unused surplus objects such as `archive_mounts`. Missing current tables or columns still identify a genuinely older unsupported structure. If an older installation cannot first reach v1.3.5, deploy v1.4.4 cleanly and restore a supported v1.3.5-or-newer manager backup.
+The updater rejects a source version below v1.3.5. At startup, v1.4.5 accepts every complete v1.3.5 manager and security schema, creates restricted safety copies, copies all current tables into the exact current schema, verifies row counts, SHA-256 content digests, foreign keys and SQLite integrity, and only then removes unused surplus objects such as `archive_mounts`. Missing current tables or columns still identify a genuinely older unsupported structure. If an older installation cannot first reach v1.3.5, deploy v1.4.5 cleanly and restore a supported v1.3.5-or-newer manager backup.
 
 ## 23. Health checks
 
@@ -744,3 +744,9 @@ The access log never contains passwords, TOTP/recovery codes or session tokens. 
 ## Maintaining the manager database
 
 Under **System → System diagnostics → Clean manager database**, run **Inspect database** first. The current cleanup handles stale interrupted runs, inactive archive-mount rows, orphan assignments and notifications, invalid schedule targets and reclaimable SQLite pages. Devices, repositories, jobs, schedules, source statistics, backup-size metadata and completed backup runs remain unchanged. A full SQLite rebuild is queued for the next startup so it cannot hold an exclusive lock while the WebUI is serving requests.
+
+## Restoring the manager from the web interface
+
+Finish active jobs and manager backups and unmount archives first. If BBM reports concurrent activity, retry after the other operations finish. BBM validates the selected backup and creates an encrypted safety backup before requesting a restart. Automatic startup requires a Docker restart policy such as the one in the supplied Compose profile.
+
+On startup BBM processes the pending restore before SSH, database initialization and scheduling. After an interrupted exchange it attempts to restore the previous complete state. Check the container logs and verify the expected data after signing in. If rollback fails, startup remains blocked. Preserve the entire data directory, including hidden restore directories, and the safety backup. Use a separate, empty data directory for recovery.

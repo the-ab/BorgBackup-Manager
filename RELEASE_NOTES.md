@@ -1,5 +1,13 @@
 # Release Notes
 
+## v1.4.5 — Availability and faster overview pages
+
+- When queuing backups, BBM samples both NFS repository presence and free space in a background worker. It checks the target again before writing.
+- A separate process limits the directory scan for size calculations to 120 seconds. Failed scans preserve the previous measurement and timestamp.
+- Web restore checks for concurrent work before handing off to the next container start. BBM exchanges data before starting services and uses a journal to roll back interrupted exchanges.
+- The web interface refreshes the current view, pauses automatic requests in hidden tabs and retries incomplete refreshes with increasing delays.
+- Two SQLite indexes are installed automatically to speed up queries on long run histories.
+
 ## v1.4.4 — Debian security maintenance
 
 - Updated Debian Trixie runtime packages, including the glibc security fix in [DSA-6693-1](https://security-tracker.debian.org/tracker/DSA-6693-1) (CVE-2026-136270).
