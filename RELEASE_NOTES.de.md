@@ -1,5 +1,15 @@
 # Release Notes
 
+## v1.4.5 — Verfügbarkeit und schnellere Übersichten
+
+- Beim Einreihen von Backup-Jobs liest BBM Repository-Status und Speicherplatz auf NFS gemeinsam im Hintergrund. Vor dem Schreiben prüft BBM das Ziel erneut.
+- Beim Start verwendet BBM für direkt unter `/repositories` eingehängte NFS-Ziele den Mountpfad des Kernels. Ein ausgefallener Server blockiert dadurch die Pfadabfrage für diese Ziele nicht mehr.
+- Bei einem NFS-Ausfall bleibt die Weboberfläche erreichbar. Wartet Borg auf einem `hard`-Mount im Kernel auf die Bestätigung eines Schreibvorgangs, kann ein manueller Containerstopp bis zur Rückkehr des NFS-Servers hängen. Das Laufprotokoll weist beim Abbruch darauf hin.
+- Ein separater Prozess begrenzt die Verzeichnisabfrage zur Größenberechnung auf 120 Sekunden. Bei einem Fehler bleibt die letzte Messung mit ihrem Zeitstempel erhalten.
+- Der Web-Restore prüft vor der Übergabe, ob andere Vorgänge aktiv sind. Beim nächsten Containerstart tauscht BBM die Daten vor dem Start der Dienste aus. Nach einem unterbrochenen Austausch setzt BBM die Änderungen anhand eines Journals zurück.
+- Die Weboberfläche aktualisiert die aktuelle Ansicht, pausiert automatische Abrufe in verdeckten Tabs und wiederholt fehlgeschlagene Abrufe mit wachsendem Abstand.
+- Zwei automatisch angelegte SQLite-Indizes beschleunigen die Auswertung langer Laufhistorien.
+
 ## v1.4.4 — Debian-Sicherheitswartung
 
 - Debian-Trixie-Laufzeitpakete aktualisiert, einschließlich des glibc-Sicherheitsfixes aus [DSA-6693-1](https://security-tracker.debian.org/tracker/DSA-6693-1) (CVE-2026-136270).

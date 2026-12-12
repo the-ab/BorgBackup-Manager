@@ -17,7 +17,7 @@ import threading
 import time
 import unicodedata
 import zipfile
-from contextlib import asynccontextmanager
+from contextlib import asynccontextmanager, contextmanager
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -72,7 +72,7 @@ from app.config import (
     SESSION_TTL_SECONDS,
 )
 from app.backups import (
-    apply_prepared_restore,
+    recover_pending_restore, stage_offline_restore,
     backup_path,
     client_borg_cache_inventory,
     create_cache_backup_set,
@@ -103,7 +103,7 @@ from app.notifications import (
     cleanup_deliveries, clear_deliveries, list_deliveries, notification_settings_out,
     save_notification_settings, send_test_notification, notify_system_health_observation,
 )
-from app.repository_io import lexical_path
+from app.repository_io import lexical_path, nfs_mount, sample_nfs_repository
 from app.repository_state import managed_repository_present
 from app.release import APP_RELEASE_DATE
 from app.log_filter import extract_error_output
@@ -170,7 +170,7 @@ from app.schemas import (
     TwoFactorSetupIn, TwoFactorConfirmIn, TwoFactorDisableIn, TwoFactorRecoveryRegenerateIn, DatabaseCleanupIn,
 )
 from app.repository_sizes import (
-    managed_repository_filesystem_size, repository_statistics_from_borg_info,
+    managed_repository_filesystem_size, repository_statistics_from_borg_info, size_is_stale,
     store_repository_statistics,
 )
 from app.run_logs import available_run_log_ids, cleanup_orphan_run_logs, delete_run_log, read_run_log, read_run_log_delta, run_log_path, run_log_storage_bytes
@@ -190,7 +190,7 @@ from app.security_bootstrap import bootstrap_security_material
 from app.security_store import (
     AuthUser, authenticate_user, change_own_password, consume_login_attempt, create_session, create_session_reload_token, create_user,
     delete_user as delete_security_user, get_session_user, get_session_user_by_reload_token, initialize_security_store,
-    list_users, reset_login_rate_limit, revoke_session, revoke_session_by_reload_token, security_status, authentication_readiness, set_user_password, update_user, update_user_preferences,
+    repository_secret_flags, list_users, reset_login_rate_limit, revoke_session, revoke_session_by_reload_token, security_status, authentication_readiness, set_user_password, update_user, update_user_preferences,
     begin_two_factor_setup, confirm_two_factor_setup, disable_two_factor, regenerate_two_factor_recovery_codes, reset_two_factor,
     create_host_ssh_action as create_security_host_ssh_action,
     delete_host_ssh_action as delete_security_host_ssh_action,
@@ -217,7 +217,7 @@ from app.service import (
     controller_public_key,
     rotate_controller_key,
     queue_job_action,
-    queue_manual_backup,
+    queue_manual_backup, execution_tasks_active,
     queue_host_ssh_action,
     queue_repository_action,
     queue_repository_archive_refresh,
@@ -285,9 +285,16 @@ def _with_borg_server_version(environment: dict[str, str], version: BorgServerVe
     return environment
 
 
-def repo_out(row: Repository, *, mounts: list[Path] | None = None) -> RepositoryOut:
-    repository_present = managed_repository_present(row)
-    settings = load_settings()
+def repo_out(
+    row: Repository, *, mounts: list[Path] | None = None, settings: SettingsIn | None = None,
+    flags: set[str] | None = None,
+) -> RepositoryOut:
+    def has(name: str) -> bool:
+        return name in flags if flags is not None else repository_secret_exists(row, name)
+
+    nfs = nfs_mount(row.storage_path) if row.storage_path else None
+    repository_present = False if nfs else managed_repository_present(row)
+    settings = settings or load_settings()
     effective_enabled, effective_threshold, guard_source = effective_storage_guard(row, settings)
     mount = repository_mount_path(row.storage_path, REPOSITORY_ROOT, mounts=mounts) if row.storage_path else None
     storage_total = storage_used = storage_free = None
@@ -298,7 +305,11 @@ def repo_out(row: Repository, *, mounts: list[Path] | None = None) -> Repository
     storage_source = None
     if row.storage_path:
         try:
-            local_storage = repository_storage_status(row, settings)
+            if nfs:
+                total, used, free, repository_present = sample_nfs_repository(row.storage_path, nfs)
+                local_storage = repository_storage_status(row, settings, sample=(total, used, free))
+            else:
+                local_storage = repository_storage_status(row, settings)
         except OSError as exc:
             local_storage = None
             storage_error = str(exc)
@@ -337,11 +348,11 @@ def repo_out(row: Repository, *, mounts: list[Path] | None = None) -> Repository
         encryption_mode=row.encryption_mode,
         managed=bool(row.storage_path), initialized=row.initialized,
         repository_present=repository_present,
-        has_passphrase=repository_secret_exists(row, "passphrase"),
-        has_keyfile=repository_secret_exists(row, "keyfile"),
-        has_external_ssh_key=repository_secret_exists(row, "external_ssh_private_key"),
+        has_passphrase=has("passphrase"),
+        has_keyfile=has("keyfile"),
+        has_external_ssh_key=has("external_ssh_private_key"),
         external_ssh_public_key=row.external_ssh_public_key,
-        has_external_known_hosts=repository_secret_exists(row, "external_known_hosts"),
+        has_external_known_hosts=has("external_known_hosts"),
         external_host_fingerprint=row.external_host_fingerprint,
         validation_error=row.validation_error,
         validation_details=row.validation_details,
@@ -351,6 +362,7 @@ def repo_out(row: Repository, *, mounts: list[Path] | None = None) -> Repository
         compressed_size_bytes=row.compressed_size_bytes,
         deduplicated_size_bytes=row.deduplicated_size_bytes,
         size_checked_at=row.size_checked_at,
+        size_stale=bool(row.storage_path and (not repository_present or size_is_stale(row.id))),
         storage_guard_enabled=row.storage_guard_enabled,
         storage_guard_threshold_percent=row.storage_guard_threshold_percent,
         mount_path=str(mount) if mount is not None else None,
@@ -899,7 +911,75 @@ def _update_check_next_run(interval_hours: int, *, immediate: bool = False) -> d
 
 
 
+class _RestoreGate:
+    """One web process owns the scheduler and the HTTP handlers."""
+
+    def __init__(self) -> None:
+        self.lock = threading.Lock()
+        self.users = 0
+        self.exclusive = False
+
+    @contextmanager
+    def activity(self):
+        with self.lock:
+            admitted = not self.exclusive
+            if admitted:
+                self.users += 1
+        try:
+            yield admitted
+        finally:
+            if admitted:
+                with self.lock:
+                    self.users -= 1
+
+    def claim(self) -> None:
+        with self.lock:
+            # The restore request itself holds one activity slot.
+            if self.exclusive or self.users != 1:
+                raise HTTPException(409, "Andere Vorgänge sind aktiv. Wiederherstellung später erneut starten.")
+            self.exclusive = True
+
+    def release(self) -> None:
+        with self.lock:
+            self.exclusive = False
+
+
+_restore_gate = _RestoreGate()
+
+
+class _RestoreMiddleware:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        with _restore_gate.activity() as admitted:
+            if not admitted:
+                response = JSONResponse({"detail": "Wiederherstellung läuft"}, status_code=503)
+                return await response(scope, receive, send)
+            await self.app(scope, receive, send)
+
+
+async def _guarded_schedule(*args, **kwargs):
+    with _restore_gate.activity() as admitted:
+        if admitted:
+            await scheduled_schedule(*args, **kwargs)
+
+
+def _guarded_cleanup():
+    with _restore_gate.activity() as admitted:
+        if admitted:
+            cleanup_run_history()
+
+
 async def scheduled_update_check() -> None:
+    with _restore_gate.activity() as admitted:
+        if admitted:
+            await _scheduled_update_check()
+
+
+async def _scheduled_update_check() -> None:
     settings = load_settings()
     if not settings.update_check_enabled:
         return
@@ -933,7 +1013,7 @@ def update_status_payload() -> dict:
 def sync_schedules() -> None:
     scheduler.remove_all_jobs()
     scheduler.add_job(
-        cleanup_run_history, CronTrigger(hour=3, minute=30, timezone=APP_TIMEZONE), id="housekeeping-run-history",
+        _guarded_cleanup, CronTrigger(hour=3, minute=30, timezone=APP_TIMEZONE), id="housekeeping-run-history",
         max_instances=1, coalesce=True, misfire_grace_time=3600, replace_existing=True,
     )
     with SessionLocal() as db:
@@ -948,7 +1028,7 @@ def sync_schedules() -> None:
             for index, expression in enumerate(expressions, start=1):
                 trigger = CronTrigger.from_crontab(expression, timezone=APP_TIMEZONE)
                 scheduler.add_job(
-                    scheduled_schedule, trigger, args=[schedule.id, schedule.name],
+                    _guarded_schedule, trigger, args=[schedule.id, schedule.name],
                     kwargs={"schedule_parallel_limit": schedule.parallel_limit or 0},
                     id=f"schedule-{schedule.id}-{index}",
                     max_instances=1, coalesce=True, misfire_grace_time=3600, replace_existing=True,
@@ -992,8 +1072,10 @@ async def system_health_watch_loop() -> None:
     await asyncio.sleep(15)
     while True:
         try:
-            payload, _strict_healthy = component_health_payload()
-            await asyncio.to_thread(notify_system_health_observation, payload, confirmations=2)
+            with _restore_gate.activity() as admitted:
+                if admitted:
+                    payload, _strict_healthy = component_health_payload()
+                    await asyncio.to_thread(notify_system_health_observation, payload, confirmations=2)
         except asyncio.CancelledError:
             raise
         except Exception:
@@ -1012,6 +1094,8 @@ async def lifespan(_: FastAPI):
     # Build a fresh instance for every application lifecycle so reloads and
     # clean restarts never reuse a scheduler attached to a closed loop.
     scheduler = AsyncIOScheduler(timezone=APP_TIMEZONE)
+    if os.getenv('BBM_RUNTIME_SECURITY_PREPARED') != '1':
+        recover_pending_restore()
     initialize_manager_database()
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
     reconcile_manager_archive_mounts()
@@ -1161,6 +1245,9 @@ async def browser_security_headers(request: Request, call_next):
         duration_ms=(time.monotonic() - access_started) * 1000.0,
     )
     return response
+
+
+app.add_middleware(_RestoreMiddleware)
 
 
 @app.post("/api/auth/login")
@@ -2291,7 +2378,10 @@ async def bootstrap_job_repository(job_id: int) -> dict:
 def list_repositories():
     mounts = mounted_filesystems_below(REPOSITORY_ROOT)
     with SessionLocal() as db:
-        return [repo_out(x, mounts=mounts) for x in db.scalars(select(Repository).order_by(Repository.name))]
+        rows = list(db.scalars(select(Repository).order_by(Repository.name)))
+    flags = repository_secret_flags([row.id for row in rows])
+    settings = load_settings()
+    return [repo_out(row, mounts=mounts, settings=settings, flags=flags[row.id]) for row in rows]
 
 
 def _safe_repository_browser_path(relative_path: str) -> tuple[Path, Path]:
@@ -2483,7 +2573,7 @@ async def refresh_size(repository_id: int) -> dict:
     external_storage = None
     if managed:
         try:
-            filesystem_size = managed_repository_filesystem_size(repository_id)
+            filesystem_size = await asyncio.to_thread(managed_repository_filesystem_size, repository_id)
         except (OSError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
     else:
@@ -3069,7 +3159,7 @@ async def run_action(job_id: int, action: str):
     # this endpoint asynchronous so FastAPI does not execute it in a worker
     # thread where asyncio.create_task() has no running loop.
     try:
-        return {"run_id": queue_manual_backup(job_id) if action == "backup" else queue_job_action(job_id, action)}
+        return {"run_id": await queue_manual_backup(job_id) if action == "backup" else await queue_job_action(job_id, action)}
     except LookupError as exc: raise HTTPException(404, str(exc)) from exc
     except ValueError as exc: raise HTTPException(400, str(exc)) from exc
 
@@ -3078,7 +3168,7 @@ async def run_action(job_id: int, action: str):
 async def confirm_repository_location(job_id: int):
     """Explicitly approve Borg's one-time relocated-repository safety prompt."""
     try:
-        return {"run_id": queue_job_action(job_id, "confirm-location")}
+        return {"run_id": await queue_job_action(job_id, "confirm-location")}
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
@@ -3092,7 +3182,7 @@ async def restore(job_id: int, data: RestoreIn):
     if not await archive_exists(job, data.archive):
         raise HTTPException(404, "Archive not found in this repository")
     try:
-        return {"run_id": queue_job_action(job_id, "restore", data.model_dump())}
+        return {"run_id": await queue_job_action(job_id, "restore", data.model_dump())}
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
@@ -3372,7 +3462,7 @@ async def rename_archive(job_id: int, data: ArchiveRenameIn) -> dict:
     if owner_prefix and not data.new_name.startswith(owner_prefix):
         raise HTTPException(400, f"The new name must keep the job prefix {owner_prefix}")
     try:
-        return {"run_id": queue_job_action(job_id, "rename-archive", data.model_dump())}
+        return {"run_id": await queue_job_action(job_id, "rename-archive", data.model_dump())}
     except (LookupError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -3414,7 +3504,7 @@ async def diff_archives(job_id: int, data: ArchiveDiffIn) -> dict:
     if missing:
         raise HTTPException(404, f"Archive not found: {', '.join(missing)}")
     try:
-        return {"run_id": queue_job_action(
+        return {"run_id": await queue_job_action(
             effective_job.id, "diff-archives", data.model_dump(),
             run_label=comparison_label,
         )}
@@ -4550,48 +4640,47 @@ def download_backup(name: str) -> FileResponse:
     return FileResponse(path, filename=path.name, media_type=media_type)
 
 
-def _apply_manager_restore_and_restart(staging: Path) -> None:
-    try:
-        scheduler.shutdown(wait=False)
-    except Exception:
-        pass
-    engine.dispose()
-    apply_prepared_restore(staging)
-    os._exit(0)
-
-
-@app.post("/api/backups/{name}/restore", dependencies=admin_protected)
-def restore_manager_backup(name: str, data: ManagerBackupRestoreIn):
+def _prepare_offline_restore(name: str, data: ManagerBackupRestoreIn) -> dict:
     with SessionLocal() as db:
-        active = db.scalar(
-            select(func.count()).select_from(Run).where(Run.status.in_(["queued", "running"]))
-        ) or 0
-    if active:
-        raise HTTPException(409, "Manager-Backup kann während laufender oder wartender Ausführungen nicht wiederhergestellt werden")
+        active = db.scalar(select(func.count()).select_from(Run).where(Run.status.in_(["queued", "running"])))
+        mounted = db.scalar(select(func.count()).select_from(ManagerArchiveMount))
+    if active or mounted or current_manager_backup_task(include_last=False) or execution_tasks_active():
+        raise HTTPException(409, "Aktive Ausführungen, Archiv-Mounts oder Manager-Backups zuerst beenden")
     try:
         source = backup_path(name)
         passphrase = data.passphrase.get_secret_value()
         staging, manifest = prepare_full_backup_restore(source, passphrase)
         try:
-            # The pre-restore snapshot contains the current master key and SSH
-            # credentials and is therefore always encrypted with a separately
-            # confirmed passphrase supplied for this restore operation.
             safety = create_full_backup(APP_VERSION, "vor-wiederherstellung", passphrase)
-        except Exception:
+            stage_offline_restore(staging)
+        except BaseException:
             shutil.rmtree(staging, ignore_errors=True)
             raise
     except FileNotFoundError as exc:
         raise HTTPException(404, "Backup not found") from exc
     except (OSError, ValueError, zipfile.BadZipFile) as exc:
         raise HTTPException(400, str(exc)) from exc
-    payload = {
-        "status": "restoring",
-        "backup": name,
-        "backup_version": manifest.get("app_version"),
-        "safety_backup": safety.name,
+    return {
+        "status": "restoring", "backup": name,
+        "backup_version": manifest.get("app_version"), "safety_backup": safety.name,
         "message": "Wiederherstellung vorbereitet. Der Container startet automatisch neu.",
     }
-    return JSONResponse(payload, status_code=202, background=BackgroundTask(_apply_manager_restore_and_restart, staging))
+
+
+@app.post("/api/backups/{name}/restore", dependencies=admin_protected)
+def restore_manager_backup(name: str, data: ManagerBackupRestoreIn):
+    _restore_gate.claim()
+    try:
+        payload = _prepare_offline_restore(name, data)
+    except BaseException:
+        _restore_gate.release()
+        raise
+    # The supervisor stops SSH as well. The next boot applies the request
+    # before any database connection is opened. Also cover a disconnected peer.
+    watchdog = threading.Timer(10, os._exit, args=(0,))
+    watchdog.daemon = True
+    watchdog.start()
+    return JSONResponse(payload, status_code=202, background=BackgroundTask(os._exit, 0))
 
 
 @app.delete("/api/backups/{name}", status_code=204, dependencies=admin_protected)
@@ -4642,7 +4731,7 @@ async def cancel_execution(run_id: int):
 @app.post("/api/runs/{run_id}/retry", status_code=202, dependencies=admin_protected)
 async def retry_execution(run_id: int):
     try:
-        return {"run_id": retry_run(run_id)}
+        return {"run_id": await retry_run(run_id)}
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:

@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import os
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -8,26 +7,17 @@ from app.borg_stats import parse_borg_info
 from app.config import REPOSITORY_ROOT
 from app.database import SessionLocal
 from app.models import Repository
+from app.repository_io import bounded_size_scan
+import app.size_scan as size_scan
+
+directory_size = size_scan.directory_size
+
+# Only a hint for the UI. A failed scan never overwrites stored values or time.
+_stale_sizes: set[int] = set()
 
 
-def directory_size(path: Path) -> int:
-    """Return logical file sizes without following symlinks."""
-    total = 0
-    stack = [path]
-    while stack:
-        current = stack.pop()
-        with os.scandir(current) as entries:
-            for entry in entries:
-                try:
-                    if entry.is_symlink():
-                        continue
-                    if entry.is_dir(follow_symlinks=False):
-                        stack.append(Path(entry.path))
-                    elif entry.is_file(follow_symlinks=False):
-                        total += entry.stat(follow_symlinks=False).st_size
-                except (FileNotFoundError, PermissionError):
-                    continue
-    return total
+def size_is_stale(repository_id: int) -> bool:
+    return repository_id in _stale_sizes
 
 
 def repository_statistics_from_borg_info(output: str) -> dict[str, int | None]:
@@ -69,6 +59,7 @@ def store_repository_statistics(
             repository.size_bytes = max(0, int(deduplicated_size))
         repository.size_checked_at = datetime.now(timezone.utc)
         db.commit()
+        _stale_sizes.discard(repository_id)
         return {
             "filesystem_size": None if filesystem_size is None else max(0, int(filesystem_size)),
             "original_size": repository.original_size_bytes,
@@ -85,10 +76,9 @@ def managed_repository_filesystem_size(repository_id: int) -> int:
             raise LookupError("Repository not found")
         if not repository.storage_path:
             raise ValueError("Lokale Größenberechnung ist nur für verwaltete Repositories verfügbar")
-        root = REPOSITORY_ROOT.resolve()
-        path = Path(repository.storage_path).resolve()
-        if path != root and root not in path.parents:
-            raise ValueError("Repository path is outside the managed storage root")
-    return directory_size(path) if path.is_dir() else 0
-
-
+        path = Path(repository.storage_path)
+    try:
+        return bounded_size_scan(size_scan.__file__, REPOSITORY_ROOT, path)
+    except (OSError, ValueError):
+        _stale_sizes.add(repository_id)
+        raise

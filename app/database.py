@@ -309,6 +309,16 @@ def validate_current_schema(target_engine=engine) -> None:
         )
 
 
+def _ensure_run_indexes(target_engine) -> None:
+    # SQLite secondary indexes already include the rowid (Run.id). Keep
+    # status-only lookups and latest-backup aggregates covered on upgrades too.
+    with target_engine.begin() as connection:
+        connection.exec_driver_sql("CREATE INDEX IF NOT EXISTS ix_runs_status ON runs(status)")
+        connection.exec_driver_sql(
+            "CREATE INDEX IF NOT EXISTS ix_runs_backup ON runs(action, job_id, status)"
+        )
+
+
 def initialize_manager_database(target_engine=engine) -> dict[str, object]:
     """Create a fresh database or normalize every valid v1.3.5 database once.
 
@@ -325,6 +335,7 @@ def initialize_manager_database(target_engine=engine) -> dict[str, object]:
         Base.metadata.create_all(target_engine)
         with target_engine.begin() as connection:
             connection.exec_driver_sql(f"PRAGMA user_version={CURRENT_MANAGER_SCHEMA_VERSION}")
+        _ensure_run_indexes(target_engine)
         return {"schema_version": CURRENT_MANAGER_SCHEMA_VERSION, "rebuilt": False, "backup": None}
 
     state = _manager_schema_state(target_engine)
@@ -347,6 +358,7 @@ def initialize_manager_database(target_engine=engine) -> dict[str, object]:
             connection.exec_driver_sql(f"PRAGMA user_version={CURRENT_MANAGER_SCHEMA_VERSION}")
 
     validate_current_schema(target_engine)
+    _ensure_run_indexes(target_engine)
     return {
         "schema_version": CURRENT_MANAGER_SCHEMA_VERSION,
         "rebuilt": rebuilt,

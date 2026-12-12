@@ -2141,11 +2141,14 @@ def repository_validation_command(repository: Repository) -> Command:
 
 def repository_size_command(repository: Repository) -> Command:
     """Return repository-wide Borg statistics for remote size estimation."""
-    return repository_access_command(
+    command = repository_access_command(
         repository,
         ["borg", "--lock-wait", "30", "info", "--json"],
         verbose_ssh=False,
     )
+    if repository.storage_path:
+        command.timeout_seconds = min(COMMAND_TIMEOUT, 120)
+    return command
 
 
 def repository_archives_info_command(repository: Repository) -> Command:

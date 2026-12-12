@@ -301,6 +301,7 @@ class RepositoryOut(BaseModel):
     compressed_size_bytes: int | None = None
     deduplicated_size_bytes: int | None = None
     size_checked_at: Any | None = None
+    size_stale: bool = False
     storage_guard_enabled: bool | None = None
     storage_guard_threshold_percent: int | None = None
     mount_path: str | None = None

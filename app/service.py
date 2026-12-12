@@ -47,7 +47,8 @@ from app.archive_mounts import archive_mount_is_active
 from app.repository_cache import clear_repository_manager_cache, clear_repository_manager_cache_locks
 from app.repository_diagnostics import compact_repository_diagnostic
 from app.repository_io import (
-    Mount, NfsProbeBusy, NfsTargetChanged, check_nfs_repository, lexical_path, nfs_mount, nfs_server_io_bytes,
+    Mount, NfsProbeBusy, NfsTargetChanged, check_nfs_repository, kernel_mounts, lexical_path,
+    nfs_mount, nfs_server_io_bytes,
 )
 from app.repository_state import (
     managed_repository_present, require_empty_managed_repository,
@@ -248,9 +249,22 @@ def _repository_chain_snapshot() -> tuple[dict[str, dict[str, object]], dict[int
     return active, tokens
 
 
+def execution_tasks_active() -> bool:
+    with _active_run_lock:
+        return bool(_executing_run_ids) or any(
+            isinstance(task, asyncio.Task) and not task.done() and not task.get_loop().is_closed()
+            for task in (*_active_run_tasks.values(), *_maintenance_chain_tasks)
+        )
+
+
 def _track_maintenance_task(task: asyncio.Task) -> None:
-    _maintenance_chain_tasks.add(task)
-    task.add_done_callback(_maintenance_chain_tasks.discard)
+    def finished(completed):
+        with _active_run_lock:
+            _maintenance_chain_tasks.discard(completed)
+
+    with _active_run_lock:
+        _maintenance_chain_tasks.add(task)
+    task.add_done_callback(finished)
 
 
 def trust_host_key(line: str) -> None:
@@ -322,6 +336,16 @@ def _write_authorized_keys(lines: list[str]) -> None:
         temporary.replace(path)
 
 
+def _access_repository_path(configured: Path, root: Path, mounted: set[Path]) -> Path:
+    # A mount point reported by this namespace is already canonical. Resolving
+    # the mount itself may block the entire startup on an offline NFS GETATTR.
+    # Only use the exact mount directly under the resolved storage root. In
+    # particular, do not infer anything about children or aliases of a mount.
+    if configured.parent == root and configured in mounted:
+        return configured
+    return configured.resolve()
+
+
 def rebuild_repository_authorized_keys() -> int:
     """Write the current repository-scoped BBM key set."""
     lines: list[str] = []
@@ -331,12 +355,13 @@ def rebuild_repository_authorized_keys() -> int:
             .options(joinedload(HostRepositoryAccess.host), joinedload(HostRepositoryAccess.repository))
             .order_by(HostRepositoryAccess.host_id, HostRepositoryAccess.repository_id)
         ).all()
+        mounted = {item.path for item in kernel_mounts() if item.filesystem in {"nfs", "nfs4"}}
+        root = REPOSITORY_ROOT.resolve()
         for access in rows:
             host, repository = access.host, access.repository
             if not access.public_key or not host.enabled or not repository.enabled or not repository.storage_path:
                 continue
-            root = REPOSITORY_ROOT.resolve()
-            repository_path = Path(repository.storage_path).resolve()
+            repository_path = _access_repository_path(Path(repository.storage_path), root, mounted)
             if repository_path == root or root not in repository_path.parents:
                 continue
             key = _normalize_public_key(
@@ -1171,7 +1196,11 @@ async def _monitor_nfs_backup(
             continue
         message = f"NFS-Repository nicht verfügbar: {reason}"
         abort_state["reason"] = message
-        log_writer.append("\n" + message + ". Borg-Abbruch angefordert.\n")
+        log_writer.append(
+            "\n" + message + ". Borg-Abbruch angefordert. "
+            "Ein blockierter NFS-Schreibzugriff im Kernel kann den Containerstopp "
+            "bis zur Rückkehr des Servers verzögern.\n"
+        )
         abort_event.set()
         return
 
@@ -1209,7 +1238,7 @@ async def refresh_repository_statistics(repository_id: int) -> dict[str, int | N
             raise ValueError("Repository ist deaktiviert")
         if not repository.initialized:
             raise ValueError("Repository is not initialized")
-        if repository.storage_path and not managed_repository_present(repository):
+        if repository.storage_path and not await asyncio.to_thread(managed_repository_present, repository):
             raise ValueError("Verwaltetes Repository ist derzeit nicht verfügbar; Mount prüfen und Status erneut aktualisieren")
         managed = bool(repository.storage_path)
         command = repository_size_command(repository)
@@ -2369,7 +2398,32 @@ def queue_repository_action(
     return run_id
 
 
-def queue_job_action(
+def _sample_job_storage(repository: Repository, action: str) -> tuple[Mount | None, dict | None]:
+    """Run only blocking admission checks in a worker, without a live DB session."""
+    if not repository.storage_path or action in {"version", "source-stats"}:
+        return None, None
+    if not repository.initialized:
+        raise ValueError("Verwaltetes Repository ist nicht initialisiert; Mount prüfen und Status erneut aktualisieren")
+    mount = nfs_mount(repository.storage_path)
+    sample = None
+    if mount is not None:
+        try:
+            sample = check_nfs_repository(repository.storage_path, mount)
+        except OSError as exc:
+            raise ValueError(f"NFS-Repository nicht verfügbar: {exc}") from exc
+    elif not managed_repository_present(repository):
+        raise ValueError("Verwaltetes Repository ist nicht verfügbar; Mount prüfen und Status erneut aktualisieren")
+    if action != "backup":
+        return mount, None
+    try:
+        if sample is not None:
+            return mount, repository_storage_status(repository, load_settings(), sample=sample)
+        return mount, repository_storage_status(repository, load_settings())
+    except OSError as exc:
+        raise ValueError(f"Repository-Speicherplatz konnte nicht geprüft werden: {exc}") from exc
+
+
+async def queue_job_action(
     job_id: int,
     action: str,
     restore: dict | None = None,
@@ -2383,6 +2437,19 @@ def queue_job_action(
     chain_token: str | None = None,
     reserve_repository_chain: bool = False,
 ) -> int:
+    # Do not keep a SQLite transaction open while waiting on the storage server.
+    with SessionLocal() as db:
+        target = db.scalar(select(Repository).join(Job, Job.repository_id == Repository.id).where(Job.id == job_id))
+        if not target:
+            raise LookupError("Job not found")
+        if not target.enabled:
+            raise ValueError("Repository ist deaktiviert")
+    backup_mount, guard = None, None
+    check_storage = bool(target.storage_path and action not in {"version", "source-stats"})
+    if check_storage:
+        backup_mount, guard = await asyncio.to_thread(_sample_job_storage, target, action)
+    # From here through registration there must be no await. A competing start
+    # or edit during admission must be detected before we create a run.
     with SessionLocal() as db:
         job = db.scalar(
             select(Job)
@@ -2393,6 +2460,10 @@ def queue_job_action(
             raise LookupError("Job not found")
         if not job.repository.enabled:
             raise ValueError("Repository ist deaktiviert")
+        if (job.repository_id != target.id or job.repository.storage_path != target.storage_path
+                or (check_storage and (not job.repository.initialized
+                                       or nfs_mount(target.storage_path) != backup_mount))):
+            raise ValueError("Repository oder Mount wurde während der Prüfung geändert")
         if action == "confirm-location":
             # Relocation approval belongs to the Borg client/repository pair,
             # not to an individual backup job. Reuse an already queued or
@@ -2416,35 +2487,16 @@ def queue_job_action(
             select(Run).where(Run.job_id == job_id, Run.status.in_(["queued", "running"])).limit(1)
         ):
             raise ValueError("A run for this job is already queued or running")
-        backup_mount = None
         if job.repository.storage_path:
-            if action == "backup":
-                backup_mount = nfs_mount(job.repository.storage_path)
-            if action not in {"version", "source-stats"}:
-                if not job.repository.initialized:
-                    raise ValueError("Verwaltetes Repository ist nicht initialisiert; Mount prüfen und Status erneut aktualisieren")
-                if backup_mount is not None:
-                    try:
-                        check_nfs_repository(job.repository.storage_path, backup_mount)
-                    except OSError as exc:
-                        raise ValueError(f"NFS-Repository nicht verfügbar: {exc}") from exc
-                elif not managed_repository_present(job.repository):
-                    raise ValueError("Verwaltetes Repository ist nicht verfügbar; Mount prüfen und Status erneut aktualisieren")
             if action in {"backup", "restore", "probe", "confirm-location"} and not repository_access_ready(job.host_id, job.repository_id):
                 raise ValueError("Repository access for this backup job is not configured; set it up in the Backup Jobs view")
-            if action == "backup":
-                try:
-                    guard = repository_storage_status(job.repository, load_settings())
-                except OSError as exc:
-                    raise ValueError(
-                        f"Repository-Speicherplatz konnte nicht geprüft werden: {exc}"
-                    ) from exc
-                if guard and guard["guard_blocked"]:
+            if guard:
+                enabled, threshold, _ = effective_storage_guard(job.repository, load_settings())
+                if enabled and float(guard["percent"]) >= threshold:
                     raise ValueError(
                         f"Repository-Speicher für {job.repository.name} ist zu "
                         f"{guard['percent']:.1f}% belegt; Backup durch die "
-                        f"{guard['guard_threshold_percent']}%-Speicherplatz-Sperre blockiert "
-                        f"({guard['path']})"
+                        f"{threshold}%-Speicherplatz-Sperre blockiert ({guard['path']})"
                     )
         if action == "backup":
             command = backup_command(job)
@@ -2537,7 +2589,7 @@ def cancel_run(run_id: int) -> asyncio.Task:
     return task
 
 
-def retry_run(run_id: int) -> int:
+async def retry_run(run_id: int) -> int:
     with SessionLocal() as db:
         run = db.get(Run, run_id)
         if not run:
@@ -2546,7 +2598,7 @@ def retry_run(run_id: int) -> int:
         if not run.job_id or run.action not in allowed:
             raise ValueError("This execution cannot be repeated automatically")
         job_id, action = run.job_id, run.action
-    return queue_manual_backup(job_id) if action == "backup" else queue_job_action(job_id, action)
+    return await queue_manual_backup(job_id) if action == "backup" else await queue_job_action(job_id, action)
 
 
 async def _wait_for_run(run_id: int) -> str:
@@ -2642,7 +2694,7 @@ async def _finish_manual_backup_chain(
         if backup_status not in {"success", "warning"}:
             return
         changed = True
-        prune_run = queue_job_action(
+        prune_run = await queue_job_action(
             job_id,
             "prune",
             refresh_size_after=False,
@@ -2650,7 +2702,7 @@ async def _finish_manual_backup_chain(
         )
         prune_status = await _wait_for_run(prune_run)
         if prune_status == "success" and compact_after:
-            compact_run = queue_job_action(
+            compact_run = await queue_job_action(
                 job_id,
                 "compact",
                 refresh_size_after=False,
@@ -2675,7 +2727,7 @@ async def _finish_manual_backup_chain(
             await _refresh_changed_repositories({repository_id})
 
 
-def queue_manual_backup(job_id: int) -> int:
+async def queue_manual_backup(job_id: int) -> int:
     """Queue a manual backup and optional job-specific maintenance chain."""
     with SessionLocal() as db:
         job = db.scalar(
@@ -2690,10 +2742,10 @@ def queue_manual_backup(job_id: int) -> int:
             raise ValueError("Manuelle Archivbereinigung ist aktiviert, aber es ist keine Aufbewahrungsregel konfiguriert")
 
     if not prune_after:
-        return queue_job_action(job_id, "backup")
+        return await queue_job_action(job_id, "backup")
 
     token = f"manual-{job_id}-{time.monotonic_ns()}-{os.urandom(4).hex()}"
-    backup_run = queue_job_action(
+    backup_run = await queue_job_action(
         job_id,
         "backup",
         refresh_size_after=False,
@@ -2744,7 +2796,7 @@ async def _scheduled_backup_group(
                 job = db.get(Job, job_id)
                 if job:
                     repository_by_job[job_id] = int(job.repository_id)
-            backup_runs[job_id] = queue_job_action(job_id, "backup", **queue_kwargs)
+            backup_runs[job_id] = await queue_job_action(job_id, "backup", **queue_kwargs)
         except Exception as exc:
             failed_run_id = _record_schedule_error(
                 job_id,
@@ -2777,7 +2829,7 @@ async def _scheduled_backup_group(
                 continue
             repository_id = int(job.repository_id)
         try:
-            prune_runs[job_id] = queue_job_action(job_id, "prune", **queue_kwargs)
+            prune_runs[job_id] = await queue_job_action(job_id, "prune", **queue_kwargs)
             prune_repository[job_id] = repository_id
         except Exception as exc:
             detail = _background_error_message(f"Scheduled prune queueing failed for job {job_id}", exc)
@@ -2805,7 +2857,7 @@ async def _scheduled_backup_group(
                 continue
             representative_job_id = min(repository_job_ids)
             try:
-                compact_runs.append(queue_job_action(
+                compact_runs.append(await queue_job_action(
                     representative_job_id,
                     "compact",
                     **queue_kwargs,

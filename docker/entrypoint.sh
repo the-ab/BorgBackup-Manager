@@ -25,6 +25,14 @@ esac
 groupmod -o -g "$borg_gid" borg
 usermod -o -u "$borg_uid" -g "$borg_gid" borg
 
+# Complete or roll back restores as the unprivileged data owner before any
+# service creates databases, sidecars, security material or repository keys.
+for pending in /data/.restore-pending /data/.restore-transaction-*; do
+  [ -e "$pending" ] || continue
+  runuser -u borg -- python -c 'from app.backups import recover_pending_restore; recover_pending_restore()'
+  break
+done
+
 mkdir -p /data/repository-ssh /data/logs /data/exports /data/run-logs /data/archive-cache /data/security /data/borg-cache /data/borg-security /repositories /run/sshd /run/bbm-secrets
 if [ "$archive_mounts_enabled" = "1" ]; then
   mkdir -p "$archive_mount_root"

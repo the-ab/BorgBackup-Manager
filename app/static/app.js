@@ -673,7 +673,7 @@ function activeRunStatus(status) {
 }
 
 function runImpact(jobId, actionName) {
-  const job = state.jobs.find((item) => item.id === Number(jobId));
+  const job = state.jobs.find((item) => item.id === Number(jobId)) || state.dashboard?.jobs?.find(item => item.id === Number(jobId));
   return {
     areas: ['dashboard', 'runs', 'repositories', 'jobs'],
     repositoryId: job?.repository_id || null,
@@ -756,6 +756,8 @@ function goToView(view, updateHash = true) {
     const targetHash = view === 'runs' && state.runFilter !== 'all' ? `#runs?status=${state.runFilter}` : '#' + view;
     if (location.hash !== targetHash) history.pushState(null, '', targetHash);
   }
+  if (view !== 'runs') requestViewRefresh();
+  else if (refreshInitialized) { stopViewRefresh(); scheduleRefresh(); }
   if (view === 'releases') loadReleaseNotes();
   if (view === 'help') loadHelpLanguage(currentLanguage());
   if (view === 'profile') loadProfilePage().catch((error) => toast(error.message, true));
@@ -795,7 +797,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.4.4`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.4.5`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -858,73 +860,164 @@ function repositoryAvailabilityChanged(previous, current) {
 }
 
 
+const viewResources = {
+  dashboard: ['dashboard', 'hosts'],
+  hosts: ['hosts', 'jobs', 'repos', 'hostSshActions'],
+  repositories: ['repos', 'jobs', 'hosts'],
+  jobs: ['jobs', 'hosts', 'repos'],
+  schedules: ['schedules', 'jobs', 'hosts', 'repos'],
+  archives: ['repos', 'hosts', 'jobs', 'managerMounts', 'archiveMountCapability'],
+  restore: ['repos', 'hosts', 'jobs'],
+  runs: ['runs'],
+  backups: ['backups', 'managerBackupTask', 'hosts'],
+  users: ['users', 'securityStatus'],
+  notifications: ['notifications', 'notificationDeliveries'],
+  settings: ['settings', 'system', 'hosts', 'repos', 'runStorage'],
+  diagnostics: ['system', 'hosts', 'repos'],
+  releases: ['system'],
+};
+
+let refreshGeneration = 0;
+let refreshFailures = 0;
+let refreshInitialized = false;
+let refreshController = null;
+const dirtyViews = new Set();
+
+function refreshRequests(view, admin, background) {
+  const paths = {
+    dashboard: '/dashboard', hosts: '/hosts', repos: '/repositories', jobs: '/jobs',
+    schedules: '/schedules', runs: '/runs?status=' + encodeURIComponent(state.runFilter),
+    activeRuns: '/runs?status=active&limit=100', system: '/system', settings: '/settings',
+  };
+  if (admin) Object.assign(paths, {
+    users: '/users', securityStatus: '/users/security-status', backups: '/backups',
+    managerBackupTask: '/backups/tasks/current', managerMounts: '/archive-mounts',
+    archiveMountCapability: '/archive-mounts/capability', hostSshActions: '/host-ssh-actions',
+    notifications: '/notifications/settings', notificationDeliveries: '/notifications/deliveries?limit=100',
+    runStorage: '/runs/storage',
+  });
+  const keys = new Set(['activeRuns', ...(viewResources[view] || [])]);
+  if (!background || !state.settings) keys.add('settings');
+  if (!background || !state.system?.app_version) keys.add('system');
+  return [...keys].filter(key => paths[key]).map(key => [key, paths[key]]);
+}
+
+function renderRefreshedView(view, changed, background, previousRepos) {
+  if (changed.has('activeRuns')) setActiveRuns(state.activeRuns);
+  if (changed.has('system')) renderSystem();
+  if (changed.has('settings')) applyPreferences();
+  const editing = dirtyViews.has(view) || state.entityEditForm;
+  if (['jobs', 'schedules', 'archives', 'restore'].includes(view) && !editing
+      && ['hosts', 'jobs', 'repos'].some(key => changed.has(key))) fillSelects();
+  switch (view) {
+    case 'dashboard': if (state.dashboard) renderDashboard(state.dashboard); break;
+    case 'hosts': renderHosts(); break;
+    case 'repositories':
+      if (!background || !editing || repositoryAvailabilityChanged(previousRepos, state.repos)) renderRepos();
+      break;
+    case 'jobs': renderJobs(); break;
+    case 'schedules': renderSchedules(); break;
+    case 'runs': renderRuns(); break;
+    case 'settings': if (!editing) renderSettings(); break;
+    case 'notifications':
+      if (editing) renderNotificationDeliveries();
+      else renderNotifications();
+      break;
+    case 'users': renderUsers(); break;
+    case 'archives': renderManagerArchiveMounts(); break;
+    case 'backups':
+      renderBackups();
+      renderManagerBackupTask();
+      if (['queued', 'running'].includes(state.managerBackupTask?.status)) scheduleManagerBackupTaskPoll();
+      break;
+  }
+  applyUserPermissions();
+}
+
 async function loadAll(background = false) {
-  if (!background) setSyncState('Alle Bereiche werden aktualisiert …', 'pending', true);
+  const user = state.currentUser;
+  if (!user || user.must_change_password || (background && document.hidden)) return;
+  const view = hashView();
+  const filter = state.runFilter;
+  const generation = ++refreshGeneration;
+  clearTimeout(state.refreshTimer);
+  refreshController?.abort();
+  const controller = new AbortController();
+  refreshController = controller;
+  const deadline = setTimeout(() => controller.abort(), 30000);
+  if (!background) setSyncState('Ansicht wird aktualisiert …', 'pending', true);
+  let failed = false;
+  let expired = false;
   try {
-    const requestedView = hashView();
-    const previousRepositories = state.repos;
-    const storageRequest = (!background || requestedView === 'settings' || !state.runStorage)
-      ? api('/runs/storage') : Promise.resolve(state.runStorage);
-    const admin = state.currentUser?.role === 'admin';
-    const usersRequest = admin ? api('/users') : Promise.resolve([]);
-    const securityRequest = admin ? api('/users/security-status') : Promise.resolve(null);
-    const backupsRequest = admin ? api('/backups') : Promise.resolve([]);
-    const managerBackupTaskRequest = admin ? api('/backups/tasks/current') : Promise.resolve({status: 'idle'});
-    const managerMountsRequest = admin ? api('/archive-mounts') : Promise.resolve([]);
-    const archiveMountCapabilityRequest = admin ? api('/archive-mounts/capability') : Promise.resolve(null);
-    const hostSshActionsRequest = admin ? api('/host-ssh-actions') : Promise.resolve([]);
-    const notificationSettingsRequest = admin ? api('/notifications/settings') : Promise.resolve(null);
-    const notificationDeliveriesRequest = admin ? api('/notifications/deliveries?limit=100') : Promise.resolve([]);
-    const protectedStorageRequest = admin ? storageRequest : Promise.resolve(null);
-    const [dashboard, hosts, repos, jobs, schedules, runs, activeRuns, system, settings, backups, managerBackupTask, managerMounts, archiveMountCapability, hostSshActions, runStorage, users, securityStatus, notifications, notificationDeliveries] = await Promise.all([
-      api('/dashboard'), api('/hosts'), api('/repositories'), api('/jobs'), api('/schedules'), api(`/runs?status=${encodeURIComponent(state.runFilter)}`), api('/runs?status=active&limit=100'),
-      api('/system'), api('/settings'), backupsRequest, managerBackupTaskRequest, managerMountsRequest, archiveMountCapabilityRequest, hostSshActionsRequest, protectedStorageRequest, usersRequest, securityRequest, notificationSettingsRequest, notificationDeliveriesRequest,
-    ]);
-    state.dashboard = dashboard;
-    state.hosts = hosts;
-    state.repos = repos;
-    state.jobs = jobs;
-    state.schedules = schedules;
-    state.runs = runs;
-    setActiveRuns(activeRuns);
-    state.system = system;
-    state.settings = settings;
-    state.backups = backups;
-    state.managerBackupTask = managerBackupTask?.status === 'idle' ? null : managerBackupTask;
-    state.managerMounts = managerMounts;
-    state.archiveMountCapability = archiveMountCapability;
-    state.hostSshActions = hostSshActions;
-    state.runStorage = runStorage;
-    state.users = users;
-    state.securityStatus = securityStatus;
-    state.notifications = notifications;
-    state.notificationDeliveries = notificationDeliveries;
-    applyUserPermissions();
-    const active = hashView();
-    renderDashboard(dashboard);
-    if (!background || active !== 'hosts') renderHosts();
-    if (!background || active !== 'repositories' || repositoryAvailabilityChanged(previousRepositories, repos)) renderRepos();
-    if (!background || active !== 'jobs') renderJobs();
-    if (!background || active !== 'schedules') renderSchedules();
-    if (!background || active !== 'runs') renderRuns();
-    renderSystem();
-    if (!background || active !== 'settings') renderSettings();
-    if (!background || active !== 'notifications') renderNotifications();
-    if (!background || active !== 'backups') renderBackups();
-    renderManagerBackupTask();
-    if (state.managerBackupTask && ['queued', 'running'].includes(state.managerBackupTask.status)) scheduleManagerBackupTaskPoll();
-    if (!background || active !== 'users') renderUsers();
-    fillSelects(background ? active : null);
-    if (!background || active !== 'archives') renderManagerArchiveMounts();
-    scheduleRefresh();
-    if (!background) setSyncState('Alle Bereiche aktualisiert', 'success');
+    const requests = refreshRequests(view, user.role === 'admin', background);
+    const results = await Promise.allSettled(requests.map(([, path]) => api(path, {signal: controller.signal})));
+    if (generation !== refreshGeneration || user !== state.currentUser || view !== hashView()) return;
+    expired = results.some(result => result.status === 'rejected' && result.reason?.status === 401);
+    if (expired) return;
+    const previousRepos = state.repos;
+    const changed = new Set();
+    results.forEach((result, index) => {
+      const key = requests[index][0];
+      if (result.status === 'rejected') { failed = true; return; }
+      if (key === 'runs' && filter !== state.runFilter) return;
+      state[key] = key === 'managerBackupTask' && result.value?.status === 'idle' ? null : result.value;
+      changed.add(key);
+    });
+    renderRefreshedView(view, changed, background, previousRepos);
   } catch (error) {
-    if (!background) setSyncState('Aktualisierung fehlgeschlagen', 'error');
-    if (error instanceof ApiError && error.status === 401) return;
-    toast(error.message, true);
+    failed = true;
+    if (!background) toast(error.message, true);
+  } finally {
+    clearTimeout(deadline);
+    if (generation === refreshGeneration && state.currentUser && !expired) {
+      refreshInitialized = true;
+      refreshController = null;
+      if (failed) {
+        refreshFailures = Math.min(5, refreshFailures + 1);
+        setSyncState(currentLanguage() === 'en' ? 'Some data is stale. Retrying…' : 'Daten teilweise veraltet. Neuer Versuch …', 'error', true);
+      } else {
+        if (!background || refreshFailures) setSyncState('Aktualisiert', 'success');
+        refreshFailures = 0;
+      }
+      scheduleRefresh();
+    }
   }
 }
 
+function stopViewRefresh() {
+  refreshGeneration++;
+  clearTimeout(state.refreshTimer);
+  refreshController?.abort();
+  refreshController = null;
+}
+
+function requestViewRefresh() {
+  if ((!refreshInitialized && !refreshController) || !state.currentUser || document.hidden) return;
+  stopViewRefresh();
+  state.refreshTimer = setTimeout(() => loadAll(true), 0);
+}
+
+document.addEventListener('visibilitychange', () => {
+  if (document.hidden) {
+    stopViewRefresh();
+    clearTimeout(state.systemHealthTimer);
+    clearTimeout(state.headerNetworkTimer);
+  } else if (state.currentUser && !state.currentUser.must_change_password) {
+    loadAll(true);
+    for (const [id, tracker] of state.actionRuns) {
+      if (!tracker.timer) { tracker.timer = -1; pollRun(id); }
+    }
+    scheduleManagerBackupTaskPoll(0);
+    scheduleSystemHealthPoll(0);
+    scheduleHeaderNetworkPoll(0);
+  }
+});
+
+for (const event of ['input', 'change']) {
+  document.addEventListener(event, ({target}) => {
+    if (target.closest?.('#settings-form, #notification-form, #job-form, #schedule-form, #restore-form')) dirtyViews.add(hashView());
+  });
+}
 
 async function loadRunsOnly() {
   try {
@@ -1015,7 +1108,8 @@ function watchRunCompletion(runId, context = {}) {
 
 async function pollRun(runId) {
   const tracker = state.actionRuns.get(runId);
-  if (!tracker) return;
+  if (!tracker || !state.currentUser) return;
+  if (document.hidden) { tracker.timer = null; return; }
   let ownsLiveRequest = false;
   let requestedOffset = 0;
   let liveSession = state.liveLogSession;
@@ -1272,7 +1366,7 @@ function renderRepos() {
       repo.managed ? `<span><small>Dateisystem</small><b>${formatBytes(repo.size_bytes)}</b></span>` : '',
     ].filter(Boolean).join('');
     const sizeInfo = hasBorgStats || (repo.managed && repo.size_bytes != null)
-      ? `<div class="repository-size-grid">${sizeRows}</div><small>${repo.size_checked_at ? `Stand ${esc(formatDate(repo.size_checked_at))}` : 'noch nicht aktualisiert'}</small>`
+      ? `<div class="repository-size-grid">${sizeRows}</div><small>${repo.size_stale ? (currentLanguage() === 'en' ? 'Outdated · ' : 'Veraltet · ') : ''}${repo.size_checked_at ? `Stand ${esc(formatDate(repo.size_checked_at))}` : 'noch nicht aktualisiert'}</small>`
       : `<span>nicht berechnet</span><small>Borg-Statistik${repo.managed ? ' und Dateisystembelegung' : ''}</small>`;
     const repositoryMissing = Boolean(repo.managed && repo.initialized && !repo.repository_present);
     const repositoryReady = Boolean(repo.enabled && repo.initialized && (!repo.managed || repo.repository_present));
@@ -1506,6 +1600,7 @@ function renderSchedules() {
 }
 
 function resetScheduleForm() {
+  dirtyViews.delete('schedules');
   const form = $('#schedule-form');
   if (!form) return;
   form.reset();
@@ -1573,16 +1668,16 @@ function fillSelects(skipView = null) {
     const host = state.hosts.find((item) => item.id === job.host_id);
     return `<option value="${job.id}">${esc(job.name)} · ${esc(repo?.name || '?')} · ${esc(host?.name || '?')}</option>`;
   }).join('');
-  if (skipView !== 'jobs') {
+  if (skipView !== 'jobs' && !dirtyViews.has('jobs')) {
     $$('select[name=host_id]').forEach((select) => replaceOptions(select, hosts));
     $$('select[name=repository_id]').forEach((select) => replaceOptions(select, repos));
   }
-  if (skipView !== 'schedules') {
+  if (skipView !== 'schedules' && !dirtyViews.has('schedules')) {
     replaceOptions($('#schedule-form select[name=target_host_ids]'), hosts);
     replaceOptions($('#schedule-form select[name=target_repository_id]'), repos);
     replaceOptions($('#schedule-form select[name=target_job_ids]'), jobs);
   }
-  if (skipView !== 'restore') $$('select[name=job_id]').forEach((select) => replaceOptions(select, jobs));
+  if (skipView !== 'restore' && !dirtyViews.has('restore')) $$('select[name=job_id]').forEach((select) => replaceOptions(select, jobs));
   if (skipView !== 'archives') {
     replaceOptions($('#archive-repository'), repos);
     const storedRepository = localStorage.getItem('bbm-archive-repository');
@@ -1701,7 +1796,7 @@ async function loadSystemHealthStatus() {
 
 function scheduleSystemHealthPoll(delay = 0) {
   clearTimeout(state.systemHealthTimer);
-  if (!state.currentUser) return;
+  if (!state.currentUser || document.hidden) return;
   state.systemHealthTimer = setTimeout(async () => {
     await loadSystemHealthStatus();
     scheduleSystemHealthPoll(30000);
@@ -1762,7 +1857,7 @@ async function loadHeaderNetwork() {
 function scheduleHeaderNetworkPoll(delay = 0) {
   clearTimeout(state.headerNetworkTimer);
   renderHeaderNetwork();
-  if (!state.currentUser || !state.settings?.header_network_enabled) return;
+  if (!state.currentUser || document.hidden || !state.settings?.header_network_enabled) return;
   const interval = Math.max(2, Math.min(60, Number(state.settings.header_network_interval_seconds) || 5));
   state.headerNetworkTimer = setTimeout(async () => {
     if (!document.hidden) await loadHeaderNetwork();
@@ -2094,6 +2189,10 @@ function renderNotifications() {
   $('#smtp-secret-status').textContent = settings.smtp_password_set ? 'SMTP-Passwort ist verschlüsselt gespeichert.' : 'Kein SMTP-Passwort gespeichert.';
   $('#webhook-secret-status').textContent = settings.webhook_url_set ? 'Webhook-URL ist verschlüsselt gespeichert.' : 'Keine Webhook-URL gespeichert.';
   $('#telegram-secret-status').textContent = settings.telegram_token_set ? 'Telegram-Bot-Token ist verschlüsselt gespeichert.' : 'Kein Bot-Token gespeichert.';
+  renderNotificationDeliveries();
+}
+
+function renderNotificationDeliveries() {
   const deliveries = state.notificationDeliveries || [];
   const target = $('#notification-delivery-list');
   if (!target) return;
@@ -2582,7 +2681,10 @@ async function loadReleaseNotes() {
 
 function scheduleRefresh() {
   clearTimeout(state.refreshTimer);
-  if (state.settings) state.refreshTimer = setTimeout(() => loadAll(true), state.settings.auto_refresh_seconds * 1000);
+  if (!state.currentUser || state.currentUser.must_change_password || document.hidden) return;
+  const normal = (state.settings?.auto_refresh_seconds || 15) * 1000;
+  const retry = Math.min(60000, 3000 * 2 ** (refreshFailures - 1));
+  state.refreshTimer = setTimeout(() => loadAll(true), refreshFailures ? retry : normal);
 }
 
 async function removeEntity(type, id) {
@@ -3497,6 +3599,7 @@ function toggleRepositoryMode() {
 }
 
 function resetJobForm() {
+  dirtyViews.delete('jobs');
   const form = $('#job-form'); form.reset(); form.elements.id.value = ''; form.elements.enabled.checked = true;
   form.elements.one_file_system.checked = true; form.elements.exclude_caches.checked = true; form.elements.exclude_nodump.checked = true; form.elements.numeric_ids.checked = false; form.elements.list_files.checked = false;
   form.elements.files_cache.value = 'ctime,size,inode'; form.elements.checkpoint_interval.value = 1800;
@@ -3535,6 +3638,7 @@ function bindForm(selector, handler, impacts) {
       await handler(new FormData(event.target));
       release();
       busyReleased = true;
+      dirtyViews.delete(hashView());
       const modalEdit = state.entityEditForm === event.target;
       if (modalEdit) closeEntityEditDialog({reset: false});
       if (selector === '#host-form') resetHostForm();
@@ -4057,6 +4161,7 @@ function renderArchives() {
 
 function openRepositoryArchives(repositoryId) {
   goToView('archives');
+  fillSelects();
   $('#archive-repository').value = String(repositoryId);
   loadArchives();
 }
@@ -4751,13 +4856,20 @@ applyTheme(document.documentElement.dataset.theme || 'light', false);
 window.BBMI18n?.setLanguage?.(currentLanguage(), false);
 
 async function logout(callServer = true) {
-  clearTimeout(state.refreshTimer);
+  stopViewRefresh();
+  refreshInitialized = false;
+  refreshFailures = 0;
+  dirtyViews.clear();
   clearTimeout(state.systemHealthTimer);
   clearTimeout(state.headerNetworkTimer);
   state.systemHealth = null;
   state.headerNetwork = null;
   renderHeaderNetwork();
   renderSystemHealthStatus();
+  for (const tracker of state.actionRuns.values()) clearTimeout(tracker.timer);
+  state.actionRuns.clear();
+  clearManagerBackupTaskPoll();
+  state.managerBackupTask = null;
   state.currentUser = null; state.users = [];
   if (callServer) {
     try { await api('/auth/logout', {method: 'POST'}); } catch { /* Sitzung lokal trotzdem beenden. */ }
@@ -4992,7 +5104,7 @@ function scheduleManagerBackupTaskPoll(delay = 800) {
 
 async function pollManagerBackupTask() {
   const taskId = state.managerBackupTask?.id;
-  if (!taskId) return;
+  if (!taskId || document.hidden || !state.currentUser) return;
   try {
     const task = await api(`/backups/tasks/${encodeURIComponent(taskId)}`);
     state.managerBackupTask = task;
@@ -5300,7 +5412,8 @@ $('#backup-restore-form').onsubmit = async (event) => {
       }),
     });
     status.textContent = `${result.message} Sicherheitsbackup: ${result.safety_backup}`;
-    clearTimeout(state.refreshTimer);
+    stopViewRefresh();
+    refreshInitialized = false;
     waitForManagerAfterRestore();
   } catch (error) {
     status.textContent = 'Wiederherstellung konnte nicht gestartet werden: ' + error.message;
@@ -5317,6 +5430,7 @@ $('#notification-form').onsubmit = async (event) => {
   status.classList.add('hidden');
   try {
     state.notifications = await api('/notifications/settings', {method: 'PUT', body: JSON.stringify(notificationPayload(event.target))});
+    dirtyViews.delete('notifications');
     renderNotifications();
     toast('Benachrichtigungskonfiguration gespeichert');
   } catch (error) {
@@ -5406,7 +5520,7 @@ $('#settings-form').onsubmit = async (event) => {
     return;
   }
   const payload = {appearance: state.settings.appearance || 'auto', density: form.get('density'), dashboard_recent_runs_limit: +form.get('dashboard_recent_runs_limit'), runs_list_limit: +form.get('runs_list_limit'), auto_refresh_seconds: +form.get('auto_refresh_seconds'), list_max_height: +form.get('list_max_height'), run_retention_days: +form.get('run_retention_days'), run_log_max_mib: +form.get('run_log_max_mib'), run_log_view_kib: +form.get('run_log_view_kib'), session_idle_timeout_seconds: Math.max(60, Number(form.get('session_idle_timeout_minutes') || 60) * 60), max_parallel_runs: +form.get('max_parallel_runs'), source_stats_parallel_limit: +form.get('source_stats_parallel_limit'), update_check_enabled: form.get('update_check_enabled') === 'on', update_check_interval_hours: +form.get('update_check_interval_hours'), mount_parallel_limits: collectMountParallelLimits(), external_storage_parallel_limits: collectExternalStorageParallelLimits(), repository_size_after_run: form.get('repository_size_after_run') === 'on', compact_after_prune: form.get('compact_after_prune') === 'on', storage_guard_enabled: form.get('storage_guard_enabled') === 'on', storage_guard_threshold_percent: +form.get('storage_guard_threshold_percent'), header_network_enabled: headerNetworkEnabled, header_network_source: headerNetworkSource, header_network_host_id: headerNetworkHostId, header_network_interfaces: headerNetworkInterfaces, header_network_max_interfaces: Number(event.target.elements.header_network_max_interfaces.value) || 3, header_network_interval_seconds: Number(event.target.elements.header_network_interval_seconds.value) || 5, exclude_templates: collectExcludeTemplates()};
-  try { state.settings = await api('/settings', {method: 'PUT', body: JSON.stringify(payload)}); if (state.system) state.system.update_status = await api('/update-status'); state.headerNetwork = null; renderSettings(); renderSystem(); scheduleRefresh(); scheduleHeaderNetworkPoll(0); setSyncState('Einstellungen übernommen', 'success'); toast('Einstellungen gespeichert'); }
+  try { state.settings = await api('/settings', {method: 'PUT', body: JSON.stringify(payload)}); dirtyViews.delete('settings'); if (state.system) state.system.update_status = await api('/update-status'); state.headerNetwork = null; renderSettings(); renderSystem(); scheduleRefresh(); scheduleHeaderNetworkPoll(0); setSyncState('Einstellungen übernommen', 'success'); toast('Einstellungen gespeichert'); }
   catch (error) { setSyncState('Einstellungen konnten nicht gespeichert werden', 'error'); toast(error.message, true); }
   finally { release(); }
 };

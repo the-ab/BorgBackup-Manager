@@ -12,6 +12,25 @@ from app import repository_io, service, storage_guard
 from app.runner import Command, execute
 
 
+def test_startup_does_not_stat_exact_nfs_mounts(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    target = root / "NAS"
+    calls = []
+    original = Path.resolve
+
+    def track(path):
+        assert path != target
+        calls.append(path)
+        return original(path)
+
+    monkeypatch.setattr(Path, "resolve", track)
+    assert service._access_repository_path(target, root, {target}) == target
+    assert not calls
+    for other in (root / "local", target / "child", root / "nested" / "repo"):
+        service._access_repository_path(other, root, {target, root / "nested" / "repo"})
+    assert calls == [root / "local", target / "child", root / "nested" / "repo"]
+
+
 def test_mount_discovery_never_opens_repository_paths(tmp_path, monkeypatch):
     root = tmp_path / "repositories"
     child = root / "NAS share"
@@ -132,6 +151,7 @@ async def test_managed_nfs_job_aborts_on_sustained_unavailability(monkeypatch):
     assert seen == [False, True, False, False]
     assert code == 75 and "NFS-Repository nicht verfügbar" in error
     assert len(messages) == 1 and "Borg-Abbruch angefordert" in messages[0]
+    assert "Containerstopp" in messages[0] and "Kernel" in messages[0]
 
 
 def test_mountstats_counts_only_payload_for_the_selected_nfs_mount(tmp_path):
@@ -208,3 +228,57 @@ async def test_running_backup_aborts_without_grace_for_a_replaced_mount(monkeypa
     state = {}
     await asyncio.wait_for(service._monitor_nfs_backup((str(mount.path), mount), abort, state, Log()), timeout=3)
     assert abort.is_set() and "mount was replaced" in state["reason"] and len(messages) == 1
+
+
+def test_single_nfs_sample_checks_mount_and_storage_limit(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+    mount = repository_io.Mount("42", tmp_path, "nfs4", "test:/")
+    calls = []
+    repo = SimpleNamespace(storage_path=str(tmp_path / "r"), initialized=True)
+    monkeypatch.setattr(service, "nfs_mount", lambda path: mount)
+    monkeypatch.setattr(repository_io, "nfs_mount", lambda path: mount)
+    monkeypatch.setattr(repository_io, "probe_nfs", lambda *a, **k: calls.append(1) or (100, 98, 2, True))
+    monkeypatch.setattr(service, "load_settings", lambda: SimpleNamespace(
+        storage_guard_enabled=True, storage_guard_threshold_percent=95))
+    selected, guard = service._sample_job_storage(repo, "backup")
+    assert selected == mount and guard["guard_blocked"] and calls == [1]
+    mounts = iter([mount, None])
+    monkeypatch.setattr(repository_io, "nfs_mount", lambda path: next(mounts))
+    with pytest.raises(ValueError, match="ausgetauscht"):
+        service._sample_job_storage(repo, "backup")
+
+
+@pytest.mark.asyncio
+async def test_job_admission_yields_and_rechecks_after_wait(tmp_path, monkeypatch):
+    from threading import Event
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+    from app.database import Base
+    from app.models import Host, Job, Repository, Run
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'test.db'}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(service, "SessionLocal", sessions)
+    with sessions.begin() as db:
+        db.add(Host(id=1, name="source", username="test", address="localhost"))
+        db.add(Repository(id=1, name="sample", location="test", storage_path=str(tmp_path), initialized=True))
+        db.add(Job(id=1, name="job", host_id=1, repository_id=1))
+    started, release = Event(), Event()
+
+    def sample(*args):
+        started.set()
+        assert release.wait(3)
+        return None, None
+
+    monkeypatch.setattr(service, "_sample_job_storage", sample)
+    task = asyncio.create_task(service.queue_job_action(1, "backup"))
+    try:
+        assert await asyncio.to_thread(started.wait, 2)
+        with sessions.begin() as db:
+            db.add(Run(job_id=1, action="backup", status="queued"))
+    finally:
+        release.set()
+    with pytest.raises(ValueError, match="already queued"):
+        await task
+    engine.dispose()

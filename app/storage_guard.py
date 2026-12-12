@@ -39,6 +39,10 @@ def storage_usage(path: str | Path) -> dict[str, int | float]:
     else:
         usage = shutil.disk_usage(target)
         total, used, free = usage.total, usage.used, usage.free
+    return _usage(total, used, free)
+
+
+def _usage(total: int, used: int, free: int) -> dict[str, int | float]:
     percent = used * 100 / total if total else 100.0
     return {
         "total": int(total),
@@ -48,12 +52,14 @@ def storage_usage(path: str | Path) -> dict[str, int | float]:
     }
 
 
-def repository_storage_status(repository: Any, settings: Any) -> dict[str, Any] | None:
+def repository_storage_status(
+    repository: Any, settings: Any, *, sample: tuple[int, int, int] | None = None,
+) -> dict[str, Any] | None:
     path = getattr(repository, "storage_path", None)
     if not path:
         return None
     enabled, threshold, source = effective_storage_guard(repository, settings)
-    usage = storage_usage(path)
+    usage = storage_usage(path) if sample is None else _usage(*sample)
     return {
         **usage,
         "path": str(Path(path)),

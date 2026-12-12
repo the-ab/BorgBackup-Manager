@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import pytest
 import json
 import os
 import shutil
@@ -467,7 +468,8 @@ def test_run_diagnosis_distinguishes_source_device_cache_lock_from_repository_lo
     assert manager_diagnosis["title"] == "Repository gesperrt"
 
 
-def test_storage_guard_blocks_managed_backup(monkeypatch):
+@pytest.mark.asyncio
+async def test_storage_guard_blocks_managed_backup(monkeypatch):
     monkeypatch.setattr(service, "managed_repository_present", lambda repository: True)
     monkeypatch.setattr(service, "repository_storage_status", lambda repository, settings: {
         "path": repository.storage_path, "total": 100, "used": 96, "free": 4, "percent": 96.0,
@@ -494,7 +496,7 @@ def test_storage_guard_blocks_managed_backup(monkeypatch):
         db.commit(); job_id = job.id
 
     try:
-        service.queue_job_action(job_id, "backup")
+        await service.queue_job_action(job_id, "backup")
     except ValueError as exc:
         assert "Speicherplatz-Sperre" in str(exc)
     else:
@@ -3292,7 +3294,7 @@ def test_archive_diff_labels_mixed_jobs_instead_of_first_repository_job(monkeypa
     async def fake_names(_job):
         return {first_archive, second_archive}
 
-    def fake_queue(job_id, action, restore, **kwargs):
+    async def fake_queue(job_id, action, restore, **kwargs):
         captured.update(job_id=job_id, action=action, restore=restore, **kwargs)
         return 987654
 
@@ -3703,7 +3705,8 @@ def test_schedule_status_counts_reflect_disabled_repository():
         assert item["repository_disabled_job_count"] == 1
 
 
-def test_queue_backup_freezes_source_baseline_on_run(monkeypatch):
+@pytest.mark.asyncio
+async def test_queue_backup_freezes_source_baseline_on_run(monkeypatch):
     Base.metadata.create_all(engine)
     created = []
 
@@ -3736,7 +3739,7 @@ def test_queue_backup_freezes_source_baseline_on_run(monkeypatch):
         )
         db.add(job); db.commit(); job_id = int(job.id)
 
-    run_id = service.queue_job_action(job_id, "backup")
+    run_id = await service.queue_job_action(job_id, "backup")
     assert created
     with SessionLocal() as db:
         run = db.get(Run, run_id)
