@@ -12,6 +12,25 @@ from app import repository_io, service, storage_guard
 from app.runner import Command, execute
 
 
+def test_startup_does_not_stat_exact_nfs_mounts(tmp_path, monkeypatch):
+    root = tmp_path.resolve()
+    target = root / "NAS"
+    calls = []
+    original = Path.resolve
+
+    def track(path):
+        assert path != target
+        calls.append(path)
+        return original(path)
+
+    monkeypatch.setattr(Path, "resolve", track)
+    assert service._access_repository_path(target, root, {target}) == target
+    assert not calls
+    for other in (root / "local", target / "child", root / "nested" / "repo"):
+        service._access_repository_path(other, root, {target, root / "nested" / "repo"})
+    assert calls == [root / "local", target / "child", root / "nested" / "repo"]
+
+
 def test_mount_discovery_never_opens_repository_paths(tmp_path, monkeypatch):
     root = tmp_path / "repositories"
     child = root / "NAS share"

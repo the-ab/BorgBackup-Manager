@@ -47,7 +47,8 @@ from app.archive_mounts import archive_mount_is_active
 from app.repository_cache import clear_repository_manager_cache, clear_repository_manager_cache_locks
 from app.repository_diagnostics import compact_repository_diagnostic
 from app.repository_io import (
-    Mount, NfsProbeBusy, NfsTargetChanged, check_nfs_repository, lexical_path, nfs_mount, nfs_server_io_bytes,
+    Mount, NfsProbeBusy, NfsTargetChanged, check_nfs_repository, kernel_mounts, lexical_path,
+    nfs_mount, nfs_server_io_bytes,
 )
 from app.repository_state import (
     managed_repository_present, require_empty_managed_repository,
@@ -335,6 +336,16 @@ def _write_authorized_keys(lines: list[str]) -> None:
         temporary.replace(path)
 
 
+def _access_repository_path(configured: Path, root: Path, mounted: set[Path]) -> Path:
+    # A mount point reported by this namespace is already canonical. Resolving
+    # the mount itself may block the entire startup on an offline NFS GETATTR.
+    # Only use the exact mount directly under the resolved storage root. In
+    # particular, do not infer anything about children or aliases of a mount.
+    if configured.parent == root and configured in mounted:
+        return configured
+    return configured.resolve()
+
+
 def rebuild_repository_authorized_keys() -> int:
     """Write the current repository-scoped BBM key set."""
     lines: list[str] = []
@@ -344,12 +355,13 @@ def rebuild_repository_authorized_keys() -> int:
             .options(joinedload(HostRepositoryAccess.host), joinedload(HostRepositoryAccess.repository))
             .order_by(HostRepositoryAccess.host_id, HostRepositoryAccess.repository_id)
         ).all()
+        mounted = {item.path for item in kernel_mounts() if item.filesystem in {"nfs", "nfs4"}}
+        root = REPOSITORY_ROOT.resolve()
         for access in rows:
             host, repository = access.host, access.repository
             if not access.public_key or not host.enabled or not repository.enabled or not repository.storage_path:
                 continue
-            root = REPOSITORY_ROOT.resolve()
-            repository_path = Path(repository.storage_path).resolve()
+            repository_path = _access_repository_path(Path(repository.storage_path), root, mounted)
             if repository_path == root or root not in repository_path.parents:
                 continue
             key = _normalize_public_key(
