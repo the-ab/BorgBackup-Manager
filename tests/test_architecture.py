@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import pytest
 import os
 from pathlib import Path
 from uuid import uuid4
@@ -176,13 +177,14 @@ def test_same_physical_repository_records_share_one_queue(monkeypatch):
     assert maximum_active == 1
 
 
-def test_relocation_confirmation_is_deduplicated_per_device_and_repository(monkeypatch):
+@pytest.mark.asyncio
+async def test_relocation_confirmation_is_deduplicated_per_device_and_repository(monkeypatch):
     Base.metadata.create_all(engine)
     suffix = uuid4().hex
     with SessionLocal() as db:
         host = Host(
             name=f"confirm-host-{suffix}", address="127.0.0.1", port=22,
-            username="root", host_key="ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAITest", enabled=True,
+            username="root", enabled=True,
         )
         repository = Repository(
             name=f"confirm-repo-{suffix}", location=f"/tmp/confirm-{suffix}",
@@ -216,8 +218,8 @@ def test_relocation_confirmation_is_deduplicated_per_device_and_repository(monke
     monkeypatch.setattr(service, "repository_command", lambda _job, _action: Command(["true"], "true"))
     monkeypatch.setattr(service.asyncio, "create_task", fake_create_task)
 
-    first_run_id = service.queue_job_action(first_job_id, "confirm-location")
-    second_run_id = service.queue_job_action(second_job_id, "confirm-location")
+    first_run_id = await service.queue_job_action(first_job_id, "confirm-location")
+    second_run_id = await service.queue_job_action(second_job_id, "confirm-location")
 
     assert second_run_id == first_run_id
     with SessionLocal() as db:

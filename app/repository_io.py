@@ -177,11 +177,19 @@ def probe_nfs(path: str | Path, mount: Mount, *, wait_for_slot: bool = True) -> 
             _probe_changed.notify_all()
 
 
-def check_nfs_repository(path: str, expected: Mount, *, wait_for_slot: bool = True) -> None:
-    """Verify that a queued or running backup still targets its original mount."""
+def sample_nfs_repository(path: str, expected: Mount, *, wait_for_slot: bool = True) -> tuple[int, int, int, bool]:
+    """Take one fresh measurement, rejecting a mount change even during I/O."""
     if nfs_mount(path) != expected:
         raise NfsTargetChanged("Der NFS-Mount des Repositorys fehlt oder wurde ausgetauscht")
-    if not probe_nfs(path, expected, wait_for_slot=wait_for_slot)[3]:
-        raise NfsTargetChanged("Das Repository ist auf dem NFS-Mount nicht verfügbar")
+    sample = probe_nfs(path, expected, wait_for_slot=wait_for_slot)
     if nfs_mount(path) != expected:
         raise NfsTargetChanged("Der NFS-Mount des Repositorys wurde während der Prüfung ausgetauscht")
+    return sample
+
+
+def check_nfs_repository(path: str, expected: Mount, *, wait_for_slot: bool = True) -> tuple[int, int, int]:
+    """Verify that a queued or running backup still targets its original mount."""
+    total, used, free, present = sample_nfs_repository(path, expected, wait_for_slot=wait_for_slot)
+    if not present:
+        raise NfsTargetChanged("Das Repository ist auf dem NFS-Mount nicht verfügbar")
+    return total, used, free

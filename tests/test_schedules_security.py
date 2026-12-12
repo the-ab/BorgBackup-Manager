@@ -240,8 +240,8 @@ async def test_schedule_batches_all_backups_then_prunes_and_compacts_once_per_re
     suffix = uuid4().hex[:8]
     with SessionLocal() as db:
         repository = Repository(name=f"batch-repo-{suffix}", location=f"/tmp/{suffix}", initialized=True)
-        first_host = Host(name=f"batch-host-a-{suffix}", address="127.0.0.1", username="root", host_key="key")
-        second_host = Host(name=f"batch-host-b-{suffix}", address="127.0.0.2", username="root", host_key="key")
+        first_host = Host(name=f"batch-host-a-{suffix}", address="127.0.0.1", username="root")
+        second_host = Host(name=f"batch-host-b-{suffix}", address="127.0.0.2", username="root")
         db.add_all([repository, first_host, second_host]); db.flush()
         first = Job(name=f"batch-job-a-{suffix}", host_id=first_host.id, repository_id=repository.id,
                     source_paths_json='["/srv/a"]', prune_options_json=json.dumps({"daily": 7}))
@@ -255,7 +255,7 @@ async def test_schedule_batches_all_backups_then_prunes_and_compacts_once_per_re
     next_run_id = iter(range(500, 510))
     refreshed: list[int] = []
 
-    def queue(job_id_arg, action, restore=None, **_kwargs):
+    async def queue(job_id_arg, action, restore=None, **_kwargs):
         queued.append((job_id_arg, action))
         return next(next_run_id)
 
@@ -291,7 +291,7 @@ async def test_manual_backup_chain_runs_prune_then_compact_and_releases_reservat
     released: list[str] = []
     refreshed: list[int] = []
 
-    def queue(job_id, action, restore=None, **kwargs):
+    async def queue(job_id, action, restore=None, **kwargs):
         queued.append((job_id, action, kwargs.get("chain_token")))
         return next(run_ids)
 

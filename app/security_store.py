@@ -1254,6 +1254,24 @@ def delete_secret_scope(scope: str) -> int:
         return int(cursor.rowcount or 0)
 
 
+def repository_secret_flags(ids: list[int]) -> dict[int, set[str]]:
+    """Only read presence flags, in batches below SQLite's parameter limit."""
+    result = {key: set() for key in ids}
+    if not result:
+        return result
+    with _connect() as connection:
+        for start in range(0, len(ids), 500):
+            scopes = {f"repository:{key}": key for key in ids[start:start + 500]}
+            placeholders = ",".join("?" for _ in scopes)
+            for scope, name in connection.execute(
+                f"SELECT scope, name FROM secrets WHERE scope IN ({placeholders}) "
+                "AND name IN ('passphrase','keyfile','external_ssh_private_key','external_known_hosts')",
+                tuple(scopes),
+            ):
+                result[scopes[scope]].add(name)
+    return result
+
+
 def list_secret_names(scope: str) -> list[str]:
     scope = scope.strip()
     if not _SECRET_SCOPE_RE.fullmatch(scope):

@@ -103,7 +103,7 @@ from app.notifications import (
     cleanup_deliveries, clear_deliveries, list_deliveries, notification_settings_out,
     save_notification_settings, send_test_notification, notify_system_health_observation,
 )
-from app.repository_io import lexical_path
+from app.repository_io import lexical_path, nfs_mount, sample_nfs_repository
 from app.repository_state import managed_repository_present
 from app.release import APP_RELEASE_DATE
 from app.log_filter import extract_error_output
@@ -190,7 +190,7 @@ from app.security_bootstrap import bootstrap_security_material
 from app.security_store import (
     AuthUser, authenticate_user, change_own_password, consume_login_attempt, create_session, create_session_reload_token, create_user,
     delete_user as delete_security_user, get_session_user, get_session_user_by_reload_token, initialize_security_store,
-    list_users, reset_login_rate_limit, revoke_session, revoke_session_by_reload_token, security_status, authentication_readiness, set_user_password, update_user, update_user_preferences,
+    repository_secret_flags, list_users, reset_login_rate_limit, revoke_session, revoke_session_by_reload_token, security_status, authentication_readiness, set_user_password, update_user, update_user_preferences,
     begin_two_factor_setup, confirm_two_factor_setup, disable_two_factor, regenerate_two_factor_recovery_codes, reset_two_factor,
     create_host_ssh_action as create_security_host_ssh_action,
     delete_host_ssh_action as delete_security_host_ssh_action,
@@ -285,9 +285,16 @@ def _with_borg_server_version(environment: dict[str, str], version: BorgServerVe
     return environment
 
 
-def repo_out(row: Repository, *, mounts: list[Path] | None = None) -> RepositoryOut:
-    repository_present = managed_repository_present(row)
-    settings = load_settings()
+def repo_out(
+    row: Repository, *, mounts: list[Path] | None = None, settings: SettingsIn | None = None,
+    flags: set[str] | None = None,
+) -> RepositoryOut:
+    def has(name: str) -> bool:
+        return name in flags if flags is not None else repository_secret_exists(row, name)
+
+    nfs = nfs_mount(row.storage_path) if row.storage_path else None
+    repository_present = False if nfs else managed_repository_present(row)
+    settings = settings or load_settings()
     effective_enabled, effective_threshold, guard_source = effective_storage_guard(row, settings)
     mount = repository_mount_path(row.storage_path, REPOSITORY_ROOT, mounts=mounts) if row.storage_path else None
     storage_total = storage_used = storage_free = None
@@ -298,7 +305,11 @@ def repo_out(row: Repository, *, mounts: list[Path] | None = None) -> Repository
     storage_source = None
     if row.storage_path:
         try:
-            local_storage = repository_storage_status(row, settings)
+            if nfs:
+                total, used, free, repository_present = sample_nfs_repository(row.storage_path, nfs)
+                local_storage = repository_storage_status(row, settings, sample=(total, used, free))
+            else:
+                local_storage = repository_storage_status(row, settings)
         except OSError as exc:
             local_storage = None
             storage_error = str(exc)
@@ -337,11 +348,11 @@ def repo_out(row: Repository, *, mounts: list[Path] | None = None) -> Repository
         encryption_mode=row.encryption_mode,
         managed=bool(row.storage_path), initialized=row.initialized,
         repository_present=repository_present,
-        has_passphrase=repository_secret_exists(row, "passphrase"),
-        has_keyfile=repository_secret_exists(row, "keyfile"),
-        has_external_ssh_key=repository_secret_exists(row, "external_ssh_private_key"),
+        has_passphrase=has("passphrase"),
+        has_keyfile=has("keyfile"),
+        has_external_ssh_key=has("external_ssh_private_key"),
         external_ssh_public_key=row.external_ssh_public_key,
-        has_external_known_hosts=repository_secret_exists(row, "external_known_hosts"),
+        has_external_known_hosts=has("external_known_hosts"),
         external_host_fingerprint=row.external_host_fingerprint,
         validation_error=row.validation_error,
         validation_details=row.validation_details,
@@ -2291,7 +2302,10 @@ async def bootstrap_job_repository(job_id: int) -> dict:
 def list_repositories():
     mounts = mounted_filesystems_below(REPOSITORY_ROOT)
     with SessionLocal() as db:
-        return [repo_out(x, mounts=mounts) for x in db.scalars(select(Repository).order_by(Repository.name))]
+        rows = list(db.scalars(select(Repository).order_by(Repository.name)))
+    flags = repository_secret_flags([row.id for row in rows])
+    settings = load_settings()
+    return [repo_out(row, mounts=mounts, settings=settings, flags=flags[row.id]) for row in rows]
 
 
 def _safe_repository_browser_path(relative_path: str) -> tuple[Path, Path]:
@@ -3069,7 +3083,7 @@ async def run_action(job_id: int, action: str):
     # this endpoint asynchronous so FastAPI does not execute it in a worker
     # thread where asyncio.create_task() has no running loop.
     try:
-        return {"run_id": queue_manual_backup(job_id) if action == "backup" else queue_job_action(job_id, action)}
+        return {"run_id": await queue_manual_backup(job_id) if action == "backup" else await queue_job_action(job_id, action)}
     except LookupError as exc: raise HTTPException(404, str(exc)) from exc
     except ValueError as exc: raise HTTPException(400, str(exc)) from exc
 
@@ -3078,7 +3092,7 @@ async def run_action(job_id: int, action: str):
 async def confirm_repository_location(job_id: int):
     """Explicitly approve Borg's one-time relocated-repository safety prompt."""
     try:
-        return {"run_id": queue_job_action(job_id, "confirm-location")}
+        return {"run_id": await queue_job_action(job_id, "confirm-location")}
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
@@ -3092,7 +3106,7 @@ async def restore(job_id: int, data: RestoreIn):
     if not await archive_exists(job, data.archive):
         raise HTTPException(404, "Archive not found in this repository")
     try:
-        return {"run_id": queue_job_action(job_id, "restore", data.model_dump())}
+        return {"run_id": await queue_job_action(job_id, "restore", data.model_dump())}
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
@@ -3372,7 +3386,7 @@ async def rename_archive(job_id: int, data: ArchiveRenameIn) -> dict:
     if owner_prefix and not data.new_name.startswith(owner_prefix):
         raise HTTPException(400, f"The new name must keep the job prefix {owner_prefix}")
     try:
-        return {"run_id": queue_job_action(job_id, "rename-archive", data.model_dump())}
+        return {"run_id": await queue_job_action(job_id, "rename-archive", data.model_dump())}
     except (LookupError, ValueError) as exc:
         raise HTTPException(400, str(exc)) from exc
 
@@ -3414,7 +3428,7 @@ async def diff_archives(job_id: int, data: ArchiveDiffIn) -> dict:
     if missing:
         raise HTTPException(404, f"Archive not found: {', '.join(missing)}")
     try:
-        return {"run_id": queue_job_action(
+        return {"run_id": await queue_job_action(
             effective_job.id, "diff-archives", data.model_dump(),
             run_label=comparison_label,
         )}
@@ -4642,7 +4656,7 @@ async def cancel_execution(run_id: int):
 @app.post("/api/runs/{run_id}/retry", status_code=202, dependencies=admin_protected)
 async def retry_execution(run_id: int):
     try:
-        return {"run_id": retry_run(run_id)}
+        return {"run_id": await retry_run(run_id)}
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:
