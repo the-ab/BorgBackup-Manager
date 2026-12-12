@@ -170,7 +170,7 @@ from app.schemas import (
     TwoFactorSetupIn, TwoFactorConfirmIn, TwoFactorDisableIn, TwoFactorRecoveryRegenerateIn, DatabaseCleanupIn,
 )
 from app.repository_sizes import (
-    managed_repository_filesystem_size, repository_statistics_from_borg_info,
+    managed_repository_filesystem_size, repository_statistics_from_borg_info, size_is_stale,
     store_repository_statistics,
 )
 from app.run_logs import available_run_log_ids, cleanup_orphan_run_logs, delete_run_log, read_run_log, read_run_log_delta, run_log_path, run_log_storage_bytes
@@ -362,6 +362,7 @@ def repo_out(
         compressed_size_bytes=row.compressed_size_bytes,
         deduplicated_size_bytes=row.deduplicated_size_bytes,
         size_checked_at=row.size_checked_at,
+        size_stale=bool(row.storage_path and (not repository_present or size_is_stale(row.id))),
         storage_guard_enabled=row.storage_guard_enabled,
         storage_guard_threshold_percent=row.storage_guard_threshold_percent,
         mount_path=str(mount) if mount is not None else None,
@@ -2497,7 +2498,7 @@ async def refresh_size(repository_id: int) -> dict:
     external_storage = None
     if managed:
         try:
-            filesystem_size = managed_repository_filesystem_size(repository_id)
+            filesystem_size = await asyncio.to_thread(managed_repository_filesystem_size, repository_id)
         except (OSError, ValueError) as exc:
             raise HTTPException(400, str(exc)) from exc
     else:

@@ -1272,7 +1272,7 @@ function renderRepos() {
       repo.managed ? `<span><small>Dateisystem</small><b>${formatBytes(repo.size_bytes)}</b></span>` : '',
     ].filter(Boolean).join('');
     const sizeInfo = hasBorgStats || (repo.managed && repo.size_bytes != null)
-      ? `<div class="repository-size-grid">${sizeRows}</div><small>${repo.size_checked_at ? `Stand ${esc(formatDate(repo.size_checked_at))}` : 'noch nicht aktualisiert'}</small>`
+      ? `<div class="repository-size-grid">${sizeRows}</div><small>${repo.size_stale ? (currentLanguage() === 'en' ? 'Outdated · ' : 'Veraltet · ') : ''}${repo.size_checked_at ? `Stand ${esc(formatDate(repo.size_checked_at))}` : 'noch nicht aktualisiert'}</small>`
       : `<span>nicht berechnet</span><small>Borg-Statistik${repo.managed ? ' und Dateisystembelegung' : ''}</small>`;
     const repositoryMissing = Boolean(repo.managed && repo.initialized && !repo.repository_present);
     const repositoryReady = Boolean(repo.enabled && repo.initialized && (!repo.managed || repo.repository_present));

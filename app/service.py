@@ -1209,7 +1209,7 @@ async def refresh_repository_statistics(repository_id: int) -> dict[str, int | N
             raise ValueError("Repository ist deaktiviert")
         if not repository.initialized:
             raise ValueError("Repository is not initialized")
-        if repository.storage_path and not managed_repository_present(repository):
+        if repository.storage_path and not await asyncio.to_thread(managed_repository_present, repository):
             raise ValueError("Verwaltetes Repository ist derzeit nicht verfügbar; Mount prüfen und Status erneut aktualisieren")
         managed = bool(repository.storage_path)
         command = repository_size_command(repository)

@@ -124,42 +124,70 @@ def probe_nfs(path: str | Path, mount: Mount, *, wait_for_slot: bool = True) -> 
     filesystem recovers. Never wait for that child in the request/scheduler
     thread or keep spawning replacements for the same mount.
     """
-    deadline = time.monotonic() + PROBE_TIMEOUT_SECONDS
-    error = f"NFS-Dateisystem antwortet nicht rechtzeitig ({mount.path})"
+    raw = _bounded_child(
+        [sys.executable, "-I", "-c", _PROBE_PROGRAM, os.fspath(path)],
+        mount.path, _probes, _MAX_NFS_PROBES, PROBE_TIMEOUT_SECONDS, wait_for_slot,
+        f"NFS-Dateisystem antwortet nicht rechtzeitig ({mount.path})",
+    )
+    total, used, free, present = json.loads(raw)
+    return total, used, free, present
+
+
+# Long scans must never consume the probe slots used to supervise running backups.
+_scans: dict[Path, _Probe] = {}
+SCAN_TIMEOUT_SECONDS = 120.0
+
+
+def bounded_size_scan(script: str, root: Path, path: Path) -> int:
+    mount = nfs_mount(path)
+    raw = _bounded_child(
+        [sys.executable, "-I", script, str(root), str(path)],
+        mount.path if mount else path, _scans, 4, SCAN_TIMEOUT_SECONDS, False,
+        "Zeitlimit für die Größenberechnung überschritten",
+    )
+    if nfs_mount(path) != mount:
+        raise NfsTargetChanged("Mount während der Größenberechnung geändert")
+    return int(raw)
+
+
+def _bounded_child(
+    argv: list[str], key: Path, slots: dict[Path, _Probe], limit: int,
+    timeout: float, wait_for_slot: bool, error: str,
+) -> bytes:
+    deadline = time.monotonic() + timeout
     with _probe_changed:
         while True:
             remaining = deadline - time.monotonic()
             if remaining <= 0:
-                raise NfsProbeBusy(f"NFS-Prüfung belegt ({mount.path})")
-            for key, probe in list(_probes.items()):
+                raise NfsProbeBusy(f"Repository-Prüfung belegt ({key})")
+            for previous_key, probe in list(slots.items()):
                 if probe.timed_out and probe.process.poll() is not None:
-                    del _probes[key]
-            active = _probes.get(mount.path)
+                    del slots[previous_key]
+            active = slots.get(key)
             if active is None:
-                if len(_probes) >= _MAX_NFS_PROBES:
-                    raise NfsProbeBusy("Zu viele laufende NFS-Prüfungen")
+                if len(slots) >= limit:
+                    raise NfsProbeBusy("Zu viele laufende Repository-Prüfungen")
                 process = subprocess.Popen(
-                    [sys.executable, "-I", "-c", _PROBE_PROGRAM, os.fspath(path)],
+                    argv,
                     stdin=subprocess.DEVNULL,
                     stdout=subprocess.PIPE,
                     stderr=subprocess.DEVNULL,
                 )
                 active = _Probe(process)
-                _probes[mount.path] = active
+                slots[key] = active
                 break
             if active.timed_out:
                 raise TimeoutError(error)
             if not wait_for_slot:
-                raise NfsProbeBusy(f"NFS-Prüfung belegt ({mount.path})")
+                raise NfsProbeBusy(f"Repository-Prüfung belegt ({key})")
             _probe_changed.wait(remaining)
 
     try:
         remaining = max(0.0, deadline - time.monotonic())
         output, _ = process.communicate(timeout=remaining)
         if process.returncode:
-            raise OSError(f"NFS-Repository konnte nicht gelesen werden ({path})")
-        total, used, free, present = json.loads(output)
-        return total, used, free, present
+            raise OSError(f"Repository konnte nicht gelesen werden ({key})")
+        return output
     except subprocess.TimeoutExpired as exc:
         try:
             process.kill()
@@ -173,7 +201,7 @@ def probe_nfs(path: str | Path, mount: Mount, *, wait_for_slot: bool = True) -> 
             if process.poll() is None:
                 active.timed_out = True
             else:
-                del _probes[mount.path]
+                del slots[key]
             _probe_changed.notify_all()
 
 

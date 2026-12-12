@@ -106,3 +106,32 @@ def test_borg_json_parser_accepts_informational_text_around_document():
 def test_borg_json_parser_still_rejects_output_without_borg_document():
     with pytest.raises(ValueError, match="kein gültiges JSON"):
         parse_borg_info("wrapper text only")
+
+
+def test_size_worker_is_bounded_and_does_not_follow_links(monkeypatch, tmp_path):
+    from app import repository_io, size_scan
+
+    root = tmp_path / "repositories"
+    repo = root / "repo"
+    repo.mkdir(parents=True)
+    (repo / "data").write_bytes(b"abc")
+    (repo / "loop").symlink_to(root)
+    assert repository_io.bounded_size_scan(size_scan.__file__, root, repo) == 3
+    with pytest.raises(OSError):
+        repository_io.bounded_size_scan(size_scan.__file__, root, tmp_path)
+    sleeper = tmp_path / "slow.py"
+    sleeper.write_text("import time; time.sleep(20)")
+    monkeypatch.setattr(repository_io, "SCAN_TIMEOUT_SECONDS", 0.1)
+    with pytest.raises(TimeoutError):
+        repository_io.bounded_size_scan(str(sleeper), root, repo)
+    assert not repository_io._probes
+
+
+def test_scan_rejects_replaced_mount(monkeypatch, tmp_path):
+    from app import repository_io, size_scan
+
+    mount = repository_io.Mount("2", tmp_path, "nfs4", "test:/")
+    mounts = iter([mount, None])
+    monkeypatch.setattr(repository_io, "nfs_mount", lambda path: next(mounts))
+    with pytest.raises(repository_io.NfsTargetChanged):
+        repository_io.bounded_size_scan(size_scan.__file__, tmp_path, tmp_path)
