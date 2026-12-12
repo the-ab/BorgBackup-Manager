@@ -132,6 +132,7 @@ async def test_managed_nfs_job_aborts_on_sustained_unavailability(monkeypatch):
     assert seen == [False, True, False, False]
     assert code == 75 and "NFS-Repository nicht verfügbar" in error
     assert len(messages) == 1 and "Borg-Abbruch angefordert" in messages[0]
+    assert "Containerstopp" in messages[0] and "Kernel" in messages[0]
 
 
 def test_mountstats_counts_only_payload_for_the_selected_nfs_mount(tmp_path):

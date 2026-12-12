@@ -64,6 +64,31 @@ def test_handoff_applies_once_and_drops_sidecars(tmp_path, monkeypatch):
         assert (tmp_path / "security/master.key").read_text() == "new"
 
 
+@pytest.mark.parametrize("interrupt", [False, True])
+def test_unsaved_defaults_replace_later_settings_unless_rolled_back(tmp_path, monkeypatch, interrupt):
+    monkeypatch.setattr(backups, "DATA_DIR", tmp_path)
+    _stage(tmp_path)
+    (tmp_path / ".restore-pending/data/settings.json").unlink()
+    settings = tmp_path / "settings.json"
+    settings.write_text('{"auto_refresh_seconds": 19}')
+    if interrupt:
+        original = Path.replace
+
+        def fail(source, target):
+            if source.name == "security" and source.parent.name == "new":
+                raise OSError("test")
+            return original(source, target)
+
+        monkeypatch.setattr(Path, "replace", fail)
+    backups.recover_pending_restore()
+    backups.recover_pending_restore()
+    if interrupt:
+        assert settings.read_text() == '{"auto_refresh_seconds": 19}'
+    else:
+        assert not settings.exists()
+    assert not list(tmp_path.glob(".restore-*"))
+
+
 def test_restore_gate_declines_writers_and_reopens_on_failure(monkeypatch):
     gate = main._RestoreGate()
     monkeypatch.setattr(main, "_restore_gate", gate)

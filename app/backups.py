@@ -1549,8 +1549,10 @@ def apply_prepared_restore(staging: Path) -> None:
                     shutil.copytree(incoming, incoming_root / component, copy_function=shutil.copy2)
                 elif incoming.exists():
                     shutil.copy2(incoming, incoming_root / component)
+        # A fresh installation uses defaults until the first settings write.
+        # Restoring that state must also remove later, explicitly saved values.
         components = [name for name in RESTORE_COMPONENTS
-                      if (incoming_root / name).exists() or name == "notifications.json"]
+                      if (incoming_root / name).exists() or name in {"settings.json", "notifications.json"}]
         if "manager.db" in components:
             components.extend(("manager.db-wal", "manager.db-shm"))
         plan = {name: _present(DATA_DIR / name) for name in components}

@@ -1184,7 +1184,11 @@ async def _monitor_nfs_backup(
             continue
         message = f"NFS-Repository nicht verfügbar: {reason}"
         abort_state["reason"] = message
-        log_writer.append("\n" + message + ". Borg-Abbruch angefordert.\n")
+        log_writer.append(
+            "\n" + message + ". Borg-Abbruch angefordert. "
+            "Ein blockierter NFS-Schreibzugriff im Kernel kann den Containerstopp "
+            "bis zur Rückkehr des Servers verzögern.\n"
+        )
         abort_event.set()
         return
 
