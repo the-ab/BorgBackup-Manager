@@ -162,6 +162,7 @@ from app.schemas import (
     RepositoryLocationChange,
     RepositoryUpdate,
     RestoreIn,
+    RunBulkDeleteIn,
     RunCleanupIn,
     SettingsIn,
     UserCreateIn,
@@ -785,7 +786,7 @@ def allocate_job_id(db) -> int:
     return job_id
 
 
-def retained_run_ids_for_existing_jobs(db) -> set[int]:
+def retained_run_ids_query():
     """Return reliable backup runs that must survive normal retention cleanup.
 
     For each currently existing job only the newest successful or warning
@@ -795,7 +796,7 @@ def retained_run_ids_for_existing_jobs(db) -> set[int]:
     excluded because their historical runs have job_id=NULL.
     """
     existing_job_ids = select(Job.id).join(Host, Host.id == Job.host_id)
-    retained_ids = db.scalars(
+    return (
         select(func.max(Run.id))
         .where(
             Run.action == "backup",
@@ -804,7 +805,10 @@ def retained_run_ids_for_existing_jobs(db) -> set[int]:
         )
         .group_by(Run.job_id)
     )
-    return {int(run_id) for run_id in retained_ids if run_id is not None}
+
+
+def retained_run_ids_for_existing_jobs(db) -> set[int]:
+    return set(db.scalars(retained_run_ids_query()))
 
 
 def _clear_retained_job_statistics(db) -> None:
@@ -4740,6 +4744,27 @@ def delete_execution(run_id: int):
         db.commit()
     delete_run_log(run_id)
     return Response(status_code=204)
+
+
+@app.post("/api/runs/delete-selected", dependencies=admin_protected)
+def delete_selected_executions(data: RunBulkDeleteIn):
+    with SessionLocal() as db:
+        # Check protection and delete in the same statement so concurrent
+        # cleanup or completion cannot invalidate a preceding read.
+        deleted_ids = list(db.scalars(
+            delete(Run)
+            .where(
+                Run.id.in_(data.run_ids),
+                Run.status.not_in(("queued", "running")),
+                Run.id.not_in(retained_run_ids_query()),
+            )
+            .returning(Run.id)
+            .execution_options(synchronize_session=False)
+        ))
+        db.commit()
+    for run_id in deleted_ids:
+        delete_run_log(run_id)
+    return {"deleted_ids": sorted(deleted_ids)}
 
 
 @app.post("/api/runs/{run_id}/cancel", status_code=202, dependencies=admin_protected)

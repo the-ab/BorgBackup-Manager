@@ -6,27 +6,27 @@
 <meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>BorgBackup Manager</title>
 <meta content="#174c46" name="theme-color"/>
-<link href="/static/favicon.svg?v=1.4.6" rel="icon" type="image/svg+xml"/>
-<script src="/static/theme-init.js?v=1.4.6"></script>
-<link href="/static/style.css?v=1.4.6" rel="stylesheet"/>
+<link href="/static/favicon.svg?v=1.4.7" rel="icon" type="image/svg+xml"/>
+<script src="/static/theme-init.js?v=1.4.7"></script>
+<link href="/static/style.css?v=1.4.7" rel="stylesheet"/>
 </head>
 <body>
 <div class="login-shell" id="login">
 <form class="login-card" id="login-form">
-<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.4.6"/>
+<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.4.7"/>
 <p class="eyebrow">BorgBackup Manager</p>
 <h1>Zentrale für deine Backups.</h1>
 <label>Benutzername<input autocomplete="username" autofocus="" id="login-username" required="" type="text"/></label>
 <label>Passwort<input autocomplete="current-password" id="login-password" required="" type="password"/></label>
 <label class="hidden" id="login-second-factor-field">2FA-Code oder Wiederherstellungscode<input autocomplete="one-time-code" id="login-second-factor" maxlength="32" type="text"/><small>Authenticator-Code oder einmaligen Wiederherstellungscode eingeben.</small></label>
 <button type="submit">Verwaltung öffnen</button>
-<p class="login-version">Version <b id="login-version">v1.4.6</b></p>
+<p class="login-version">Version <b id="login-version">v1.4.7</b></p>
 <p class="error" id="login-error"></p>
 </form>
 </div>
 <div class="app-shell hidden" id="app">
 <aside>
-<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.4.6"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
+<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.4.7"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
 <nav id="main-navigation">
 <span class="nav-label">Betrieb</span>
 <button class="active" data-view="dashboard">Übersicht</button>
@@ -291,7 +291,11 @@
 <div class="panel"><div class="panel-head responsive-head"><div><h2>Zentrale Zeitpläne</h2><span id="schedule-count">0 Zeitpläne</span></div></div><div id="schedule-list"></div></div>
 </div>
 </section>
-<section class="view" id="view-runs"><div class="panel"><div class="panel-head responsive-head"><div><h2>Ausführungsprotokolle</h2><span><span id="runs-filter-label">Alle Ausführungen</span> · <span id="runs-count">0 angezeigt</span> · Zeitzone Europe/Berlin</span></div><div class="list-controls"><label>Status<select id="runs-filter"><option value="all">Alle</option><option value="active">Laufend/wartend</option><option value="running">Laufend</option><option value="queued">Wartend</option><option value="failed">Fehlgeschlagen</option><option value="warning">Warnungen</option><option value="success">Erfolgreich</option><option value="cancelled">Abgebrochen</option></select></label><label>Suche<input id="runs-search" placeholder="Lauf, Job, Aktion oder Diagnose" type="search"/></label><label>Anzahl<select id="runs-limit"><option>10</option><option>25</option><option>50</option><option selected="">100</option><option>250</option><option>500</option></select></label></div></div><div id="run-list"></div></div></section>
+<section class="view" id="view-runs"><div class="panel"><div class="panel-head responsive-head"><div><h2>Ausführungsprotokolle</h2><span><span id="runs-filter-label">Alle Ausführungen</span> · <span id="runs-count">0 angezeigt</span> · Zeitzone Europe/Berlin</span></div><div class="list-controls"><label>Status<select id="runs-filter"><option value="all">Alle</option><option value="active">Laufend/wartend</option><option value="running">Laufend</option><option value="queued">Wartend</option><option value="failed">Fehlgeschlagen</option><option value="warning">Warnungen</option><option value="success">Erfolgreich</option><option value="cancelled">Abgebrochen</option></select></label><label>Suche<input id="runs-search" placeholder="Lauf, Job, Aktion oder Diagnose" type="search"/></label><label>Anzahl<select id="runs-limit"><option>10</option><option>25</option><option>50</option><option selected="">100</option><option>250</option><option>500</option></select></label></div></div><div class="run-selection-toolbar hidden" id="run-selection-toolbar">
+<label class="check"><input disabled="" id="run-select-visible" type="checkbox"/> Sichtbare Protokolle auswählen</label>
+<button class="danger" disabled="" id="delete-selected-runs" type="button">Ausgewählte Protokolle löschen</button>
+<span class="hint" id="run-selection-summary" aria-live="polite">0 ausgewählt</span>
+</div><div id="run-list"></div></div></section>
 <section class="view" id="view-archives">
 <div class="panel archive-toolbar"><div class="row"><label>Repository<select id="archive-repository"></select></label><label>Archive anzeigen<select disabled="" id="archive-device-filter"><option value="">Alle Geräte / alle Archive</option></select></label></div><div class="form-actions"><button id="load-archives" type="button">Archive anzeigen</button><button class="secondary" id="refresh-archives" type="button">Neu aus Repository einlesen</button><span class="hint" id="archive-summary">Die zuletzt geladene Archivliste wird persistent zwischengespeichert.</span></div><div class="archive-selection-toolbar hidden" data-admin-only-block="" id="archive-selection-toolbar"><label class="check"><input disabled="" id="archive-select-visible" type="checkbox"/> Sichtbare Archive auswählen</label><button class="danger" disabled="" id="delete-selected-archives" type="button">Ausgewählte Archive löschen</button><span class="hint" id="archive-selection-summary">0 ausgewählt</span></div><p class="hint">Nach erfolgreichen Backups, Archivbereinigungen, Umbenennungen oder Löschungen wird der Zwischenspeicher automatisch verworfen. „Neu aus Repository einlesen“ ist nur für Änderungen erforderlich, die außerhalb des Managers vorgenommen wurden.</p><div class="persistent-error hidden" id="archive-error"></div></div>
 <div class="panel archive-compare archive-compare-compact"><div class="panel-head"><div><h2>Archive vergleichen</h2><span>Änderungen zwischen zwei Sicherungsständen mit Borg Diff anzeigen.</span><span class="archive-diff-context" id="archive-diff-context">Backup-Job wird aus den ausgewählten Archiven ermittelt.</span></div></div><div class="archive-compare-grid"><div class="archive-compare-selects"><label>Älteres Archiv<select id="archive-diff-first"><option value="">Archive anzeigen</option></select></label><label>Neueres Archiv<select id="archive-diff-second"><option value="">Archive anzeigen</option></select></label><label class="check archive-check"><input id="archive-diff-content-only" type="checkbox"/> Nur Inhaltsänderungen</label></div><div class="archive-compare-paths"><label>Optionale Pfade <span>(einer je Zeile)</span><textarea id="archive-diff-paths" placeholder="home/user/Documents" rows="2"></textarea></label><div class="form-actions"><button id="compare-archives" type="button">Archive vergleichen</button></div></div></div></div>
@@ -582,6 +586,6 @@
 </dialog>
 </main>
 </div>
-<script src="/static/i18n.js?v=1.4.6"></script><script src="/static/app.js?v=1.4.6"></script>
+<script src="/static/i18n.js?v=1.4.7"></script><script src="/static/app.js?v=1.4.7"></script>
 </body>
 </html>

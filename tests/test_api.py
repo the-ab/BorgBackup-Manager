@@ -1153,6 +1153,9 @@ def test_admin_can_manage_users_and_operator_cannot_change_infrastructure():
         assert denied.status_code == 403
         assert operator_client.get("/api/runs?limit=10").status_code == 200
         assert operator_client.get("/api/runs/999999").status_code == 403
+        assert operator_client.post(
+            "/api/runs/delete-selected", headers=BROWSER, json={"run_ids": [999999]},
+        ).status_code == 403
         assert operator_client.get("/api/archive-mounts").status_code == 403
         assert operator_client.get("/api/repositories/999999/archives").status_code == 403
         assert operator_client.post("/api/jobs/999999/actions/backup", headers=BROWSER).status_code == 403
@@ -3495,6 +3498,59 @@ def test_individual_delete_rejects_last_retained_backup_of_existing_job():
     assert response.status_code == 409
     assert "Alle Protokolle löschen" in response.json()["detail"]
 
+
+
+def test_delete_selected_run_logs_preserves_unselected_active_and_protected_runs(monkeypatch, tmp_path):
+    from uuid import uuid4
+
+    import app.run_logs as run_logs
+    from app.database import SessionLocal
+    from app.models import Host, Job, Repository, Run
+
+    monkeypatch.setattr(run_logs, "RUN_LOG_DIR", tmp_path)
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            suffix = uuid4().hex
+            host = Host(name=f"bulk-delete-{suffix}", address="127.0.0.1", port=22, username="root")
+            repository = Repository(name=f"bulk-delete-{suffix}", location=f"/tmp/{suffix}")
+            db.add_all([host, repository])
+            db.flush()
+            job = Job(
+                name=f"bulk-delete-{suffix}", host_id=host.id, repository_id=repository.id,
+                source_paths_json='["/srv"]', source_file_count=5,
+            )
+            db.add(job)
+            db.flush()
+            rows = [
+                Run(job_id=job.id, action="backup", status=status)
+                for status in ("success", "failed", "failed", "failed", "running", "queued")
+            ]
+            db.add_all(rows)
+            db.commit()
+            job_id = job.id
+            protected, first, second, unselected, running, queued = [row.id for row in rows]
+
+        for row_id in (protected, first, second, unselected, running, queued):
+            run_logs.run_log_path(row_id).write_text("run log")
+
+        url = "/api/runs/delete-selected"
+        for invalid in ([], [True], [-1], [first] * 501):
+            assert client.post(url, headers=AUTH, json={"run_ids": invalid}).status_code == 422
+        selected = [first, protected, first, second, running, queued, 2**63 - 1]
+        result = client.post(url, headers=AUTH, json={"run_ids": selected})
+        assert result.status_code == 200
+        assert result.json() == {"deleted_ids": [first, second]}
+        retry = client.post(url, headers=AUTH, json={"run_ids": selected})
+        assert retry.json() == {"deleted_ids": []}
+
+        with SessionLocal() as db:
+            for row_id in (protected, unselected, running, queued):
+                assert db.get(Run, row_id) is not None
+                assert run_logs.run_log_path(row_id).is_file()
+            for row_id in (first, second):
+                assert db.get(Run, row_id) is None
+                assert not run_logs.run_log_path(row_id).exists()
+            assert db.get(Job, job_id).source_file_count == 5
 
 
 def test_failed_or_cancelled_latest_backup_is_not_retention_protected():

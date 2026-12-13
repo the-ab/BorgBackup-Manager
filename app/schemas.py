@@ -3,7 +3,7 @@ from __future__ import annotations
 import re
 from datetime import datetime
 from pathlib import PurePosixPath
-from typing import Any, Literal
+from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
@@ -523,6 +523,10 @@ class SettingsIn(BaseModel):
 class RunCleanupIn(BaseModel):
     mode: str = Field(default="expired", pattern=r"^(expired|all_finished)$")
     vacuum: bool = True
+
+
+class RunBulkDeleteIn(BaseModel):
+    run_ids: list[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(min_length=1, max_length=500)
 
 
 class RepositoryUpdate(BaseModel):

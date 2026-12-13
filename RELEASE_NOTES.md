@@ -1,5 +1,9 @@
 # Release Notes
 
+## v1.4.7 — Delete selected run logs
+
+- Administrators can select individual run logs or all visible logs from the current filtered list. Deletion requires confirmation and preserves active runs and protected latest backup logs.
+
 ## v1.4.6 — Confirm a repository move in the manager
 
 - When switching from a local mount to SSH, “Test connection” now recognizes Borg's location warning. Administrators can compare the old path, new target and SSH fingerprint under Repositories and confirm the move once for the manager.

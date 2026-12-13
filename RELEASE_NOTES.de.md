@@ -1,5 +1,9 @@
 # Release Notes
 
+## v1.4.7 — Ausgewählte Ausführungsprotokolle löschen
+
+- Administratoren können einzelne oder alle sichtbaren Protokolle aus der gefilterten Liste auswählen und gemeinsam löschen. Vor dem Löschen erscheint eine Bestätigung. Aktive Läufe und geschützte letzte Backup-Protokolle bleiben erhalten.
+
 ## v1.4.6 — Standortwechsel im Manager bestätigen
 
 - Nach einem Wechsel vom lokalen Mount auf SSH erkennt „Verbindung prüfen“ die Standortwarnung von Borg. Administratoren können unter „Repositories“ den alten Pfad, das neue Ziel und den SSH-Fingerprint vergleichen und den Standort für den Manager einmalig bestätigen.
