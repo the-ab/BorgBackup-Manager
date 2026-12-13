@@ -7,6 +7,57 @@ import pytest
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
+def test_manager_location_prompt_is_explicit_and_separate_from_plain_test():
+    script = Path(__file__).parents[1] / "app/static/app.js"
+    subprocess.run(["node", "-e", r"""
+const assert = require("node:assert/strict");
+const vm = require("vm");
+const src = require("fs").readFileSync(process.argv[1], "utf8");
+const part = (start, end) => src.slice(src.indexOf(start), src.indexOf(end, src.indexOf(start)));
+const change = {previous_location:"/repositories/media", location:"ssh://backup@storage/media",
+                external_host_fingerprint:"SHA256:fixture"};
+const repo = {id:14, name:"Media", enabled:true};
+const table = {}, requests = [], dialogs = [], watched = [];
+let accept = false;
+const ctx = {
+  state:{currentUser:{role:"admin"}, repos:[repo], jobs:[]},
+  currentLanguage:()=>"de", currentLocale:()=>"de-DE", sortedRepositories:items=>items,
+  $:()=>table, esc:String, bbmAction:(...args)=>args.join(":"), formatBytes:String,
+  api:async(path,options)=>{requests.push([path,options.body]);return {run_id:42}},
+  confirm:prompt=>{dialogs.push(prompt);return accept}, markButtonBusy:()=>()=>{},
+  watchRunCompletion:id=>watched.push(id), actionButton(){}, toast(){}, showRun(){},
+  clearRepositoryStatus(){}, setRepositoryStatus(){}, setSyncState(){}, refreshAreas(){},
+};
+vm.createContext(ctx);
+vm.runInContext(part("function renderRepos()", "function showRepositoryDiagnostic(")
+    +part("async function testRepository(", "async function clearRepositoryCache("),ctx);
+const visible = () => {ctx.renderRepos(); return table.innerHTML.includes("testRepository:14:true")};
+(async()=>{
+  assert.equal(visible(),false);
+  repo.location_change=change;
+  ctx.state.currentUser.role="user";
+  assert.equal(visible(),false);
+  await ctx.testRepository(14,true);
+  assert.equal(dialogs.length,0);
+  ctx.state.currentUser.role="admin";
+  assert.equal(visible(),true);
+  await ctx.testRepository(14,true);
+  assert.equal(requests.length,0);
+  for (const value of Object.values(change)) assert(dialogs[0].includes(value));
+  await ctx.testRepository(14);
+  assert.equal(dialogs.length,1);
+  accept=true;
+  await ctx.testRepository(14,true);
+  assert.deepEqual(requests,[["/repositories/14/test",undefined],
+                             ["/repositories/14/confirm-location",JSON.stringify(change)]]);
+  assert.deepEqual(watched,[42,42]);
+  repo.enabled=false;
+  assert.equal(visible(),false);
+})().catch(err=>{console.error(err);process.exit(1)});
+""", str(script)], check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
 def test_view_polling_visibility_retry_and_expiry():
     script = Path(__file__).parents[1] / "app/static/app.js"
     subprocess.run(["node", "-e", r"""
