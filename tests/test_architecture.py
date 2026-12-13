@@ -373,7 +373,7 @@ def test_operational_views_use_compact_tables_and_filtered_runs():
     css = (PROJECT_ROOT / "app/static/style.css").read_text(encoding="utf-8")
 
     assert "bbmAction('goToRuns', 'failed')" in javascript
-    assert "status=${encodeURIComponent(state.runFilter)}" in javascript
+    assert "runs: '/runs?status=' + encodeURIComponent(state.runFilter)" in javascript
     assert 'id="runs-filter"' in html
     assert 'id="job-search"' in html
     assert ".data-table" in css
