@@ -5,6 +5,7 @@ const state = {
   archiveData: null, archiveRequestId: 0, archiveSelection: new Set(), activeBrowser: null, browserPath: '', browserSelection: new Set(),
   openJobActions: new Set(), backgroundRefresh: false,
   runFilter: 'all', runSearch: '', jobSearch: '', jobStatus: 'all', hostSearch: '', repositorySearch: '',
+  runSelection: new Set(), runDeletePending: false,
   repositoryStatusDetails: '', dashboard: null,
   actionRuns: new Map(), activeRuns: [], refreshQueue: Promise.resolve(), syncResetTimer: null,
   syncDisplay: {message: 'Aktuell', kind: 'idle', persistent: false}, helpLanguage: '',
@@ -744,7 +745,7 @@ function syncSystemWorkspaceNavigation(view = hashView()) {
 
 function goToView(view, updateHash = true) {
   if (!validView(view)) view = 'dashboard';
-  if (view === 'runs' && updateHash) state.runFilter = 'all';
+  if (view === 'runs' && updateHash) setRunFilter('all');
   const systemView = isSystemView(view);
   const sidebarView = systemView ? 'settings' : view;
   const button = $(`[data-view="${sidebarView}"]`);
@@ -770,7 +771,7 @@ function goToView(view, updateHash = true) {
 }
 
 async function goToRuns(status = 'all') {
-  state.runFilter = status;
+  setRunFilter(status);
   const targetHash = status === 'all' ? '#runs' : `#runs?status=${encodeURIComponent(status)}`;
   if (location.hash !== targetHash) history.pushState(null, '', targetHash);
   goToView('runs', false);
@@ -797,7 +798,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.4.6`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.4.7`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -820,7 +821,7 @@ function scrollToHelpSection(section, smooth = false) {
 
 async function handleLocationChange() {
   const parsed = parseHashState();
-  state.runFilter = parsed.status;
+  setRunFilter(parsed.status);
   goToView(parsed.view, false);
   if (parsed.view === 'help') scrollToHelpSection(parsed.section);
   if (parsed.view === 'runs' && state.settings) await loadRunsOnly();
@@ -833,7 +834,11 @@ function runStatusLabel(status) {
   return ({all: 'alle', active: 'laufend/wartend', queued: 'wartet', running: 'läuft', success: 'erfolgreich', warning: 'Warnung', failed: 'fehlgeschlagen', cancelled: 'abgebrochen'})[status] || status;
 }
 
-function runRow(run) {
+function canSelectRun(run) {
+  return !activeRunStatus(run.status) && !run.retention_protected;
+}
+
+function runRow(run, allowSelection) {
   const subject = run.job_name || (!run.job_id ? 'Repository-Verwaltung' : `Job ${run.job_id}`);
   const active = ['queued', 'running'].includes(run.status);
   const admin = state.currentUser?.role === 'admin';
@@ -844,12 +849,15 @@ function runRow(run) {
   const actions = admin
     ? `<div class="table-actions"><button class="secondary" ${bbmAction('showRun', run.id)}>${active ? 'Live-Log' : 'Details'}</button>${active ? `<button class="danger" ${bbmAction('cancelExecution', run.id)}>Stoppen</button>` : `${run.job_id ? `<button class="secondary" ${bbmAction('retryExecution', run.id)}>Wiederholen</button>` : ''}${run.retention_protected ? protectedHint : `<button class="danger ghost" ${bbmAction('deleteExecution', run.id)}>Löschen</button>`}`}</div>`
     : '<span class="muted">Nur Ansicht</span>';
-  return `<tr><td data-label="Status"><span class="badge ${esc(run.status)}">${esc(runStatusLabel(run.status))}</span></td><td data-label="Lauf">${runTitle}<small>${esc(run.action)}</small></td><td data-label="Zeit">${esc(formatDate(run.created_at))}</td><td data-label="Dauer">${esc(formatDuration(run.duration_seconds))}</td><td data-label="Hinweis">${run.diagnosis ? `<span class="table-note warning-text">${esc(run.diagnosis.title)}</span>` : '–'}</td><td data-label="Aktionen">${actions}</td></tr>`;
+  const selection = canSelectRun(run)
+    ? `<input type="checkbox" data-run-select="${run.id}" aria-label="Protokoll #${run.id} auswählen"/>`
+    : '–';
+  return `<tr>${allowSelection ? `<td class="run-selection-cell" data-label="Auswahl">${selection}</td>` : ''}<td data-label="Status"><span class="badge ${esc(run.status)}">${esc(runStatusLabel(run.status))}</span></td><td data-label="Lauf">${runTitle}<small>${esc(run.action)}</small></td><td data-label="Zeit">${esc(formatDate(run.created_at))}</td><td data-label="Dauer">${esc(formatDuration(run.duration_seconds))}</td><td data-label="Hinweis">${run.diagnosis ? `<span class="table-note warning-text">${esc(run.diagnosis.title)}</span>` : '–'}</td><td data-label="Aktionen">${actions}</td></tr>`;
 }
 
-function runTable(runs) {
+function runTable(runs, allowSelection = false) {
   if (!runs.length) return '<div class="empty">Keine passenden Ausführungen vorhanden.</div>';
-  return `<div class="table-scroll"><table class="data-table runs-table"><thead><tr><th>Status</th><th>Lauf</th><th>Zeit (${DISPLAY_TIME_ZONE})</th><th>Dauer</th><th>Hinweis</th><th>Aktionen</th></tr></thead><tbody>${runs.map(runRow).join('')}</tbody></table></div>`;
+  return `<div class="table-scroll"><table class="data-table runs-table"><thead><tr>${allowSelection ? '<th class="run-selection-cell">Auswahl</th>' : ''}<th>Status</th><th>Lauf</th><th>Zeit (${DISPLAY_TIME_ZONE})</th><th>Dauer</th><th>Hinweis</th><th>Aktionen</th></tr></thead><tbody>${runs.map((run) => runRow(run, allowSelection)).join('')}</tbody></table></div>`;
 }
 
 
@@ -1020,11 +1028,13 @@ for (const event of ['input', 'change']) {
 }
 
 async function loadRunsOnly() {
+  const filter = state.runFilter;
   try {
     const [runs, activeRuns] = await Promise.all([
-      api(`/runs?status=${encodeURIComponent(state.runFilter)}`),
+      api(`/runs?status=${encodeURIComponent(filter)}`),
       api('/runs?status=active&limit=100'),
     ]);
+    if (filter !== state.runFilter) return;
     state.runs = runs;
     setActiveRuns(activeRuns);
     renderRuns();
@@ -1037,6 +1047,7 @@ async function performAreaRefresh(areas, message = 'Änderungen werden übernomm
   if (!requested.size) return;
   setSyncState(message, 'pending', true);
   const active = hashView();
+  const runFilter = state.runFilter;
   const requests = [];
   const add = (name, promise) => requests.push(promise.then((value) => [name, value]));
   if (requested.has('dashboard')) add('dashboard', api('/dashboard'));
@@ -1044,7 +1055,7 @@ async function performAreaRefresh(areas, message = 'Änderungen werden übernomm
   if (requested.has('repositories')) add('repositories', api('/repositories'));
   if (requested.has('jobs')) add('jobs', api('/jobs'));
   if (requested.has('schedules')) add('schedules', api('/schedules'));
-  if (requested.has('runs')) add('runs', api(`/runs?status=${encodeURIComponent(state.runFilter)}`));
+  if (requested.has('runs')) add('runs', api(`/runs?status=${encodeURIComponent(runFilter)}`));
   if (['dashboard', 'runs', 'jobs', 'repositories'].some((area) => requested.has(area))) add('activeRuns', api('/runs?status=active&limit=100'));
   if (requested.has('backups') && state.currentUser?.role === 'admin') add('backups', api('/backups'));
   if (requested.has('users') && state.currentUser?.role === 'admin') add('users', api('/users'));
@@ -1055,6 +1066,7 @@ async function performAreaRefresh(areas, message = 'Änderungen werden übernomm
   if (requested.has('notifications') && state.currentUser?.role === 'admin') { add('notifications', api('/notifications/settings')); add('notificationDeliveries', api('/notifications/deliveries?limit=100')); }
 
   const values = Object.fromEntries(await Promise.all(requests));
+  if (runFilter !== state.runFilter) delete values.runs;
   if ('dashboard' in values) state.dashboard = values.dashboard;
   if ('hosts' in values) state.hosts = values.hosts;
   if ('repositories' in values) state.repos = values.repositories;
@@ -1642,15 +1654,44 @@ async function deleteSchedule(id) {
   catch (error) { toast(error.message, true); }
 }
 
+function setRunFilter(status) {
+  if (status === state.runFilter) return;
+  state.runFilter = status;
+  state.runs = [];
+  renderRuns();
+}
+
 function renderRuns() {
+  const admin = state.currentUser?.role === 'admin';
   const query = state.runSearch.trim().toLocaleLowerCase(currentLocale());
   const filtered = state.runs.filter((run) => {
     const haystack = `${run.id} ${run.job_name || ''} ${run.action} ${run.status} ${run.diagnosis?.title || ''}`.toLocaleLowerCase(currentLocale());
     return !query || haystack.includes(query);
   });
-  $('#run-list').innerHTML = runTable(filtered);
+  const selectableIds = new Set(admin ? filtered.filter(canSelectRun).map((run) => run.id) : []);
+  for (const id of state.runSelection) {
+    if (!selectableIds.has(id)) state.runSelection.delete(id);
+  }
+  $('#run-list').innerHTML = runTable(filtered, admin);
+  $('#run-selection-toolbar').classList.toggle('hidden', !admin);
   $('#runs-count').textContent = `${filtered.length} angezeigt`;
   syncRunFilterControls();
+  updateRunSelectionControls();
+}
+
+function updateRunSelectionControls() {
+  const inputs = $$('#run-list [data-run-select]');
+  for (const input of inputs) {
+    input.checked = state.runSelection.has(Number(input.dataset.runSelect));
+    input.disabled = state.runDeletePending;
+  }
+  const count = state.runSelection.size;
+  const selectVisible = $('#run-select-visible');
+  selectVisible.checked = inputs.length > 0 && count === inputs.length;
+  selectVisible.indeterminate = count > 0 && count < inputs.length;
+  selectVisible.disabled = !inputs.length || state.runDeletePending;
+  $('#delete-selected-runs').disabled = !count || state.runDeletePending;
+  $('#run-selection-summary').textContent = currentLanguage() === 'en' ? `${count} selected` : `${count} ausgewählt`;
 }
 
 
@@ -3309,6 +3350,38 @@ async function deleteExecution(id) {
   catch (error) { toast(error.message, true); }
 }
 
+async function deleteSelectedExecutions() {
+  if (state.currentUser?.role !== 'admin' || state.runDeletePending || !state.runSelection.size) return;
+  const runIds = [...state.runSelection];
+  const english = currentLanguage() === 'en';
+  const prompt = english
+    ? `Permanently delete the selected run logs (${runIds.length})?`
+    : `Die ausgewählten Ausführungsprotokolle (${runIds.length}) endgültig löschen?`;
+  if (!confirm(prompt)) return;
+  state.runDeletePending = true;
+  updateRunSelectionControls();
+  try {
+    const result = await api('/runs/delete-selected', {method: 'POST', body: JSON.stringify({run_ids: runIds})});
+    const deletedIds = new Set(result.deleted_ids);
+    state.runs = state.runs.filter((run) => !deletedIds.has(run.id));
+    runIds.forEach((id) => state.runSelection.delete(id));
+    renderRuns();
+    const skipped = runIds.length - deletedIds.size;
+    const count = deletedIds.size;
+    const message = english
+      ? `${count} run log${count === 1 ? '' : 's'} deleted`
+      : `${count} Protokoll${count === 1 ? '' : 'e'} gelöscht`;
+    const skippedMessage = english ? `${skipped} skipped` : `${skipped} übersprungen`;
+    toast(skipped ? `${message} · ${skippedMessage}` : message, skipped > 0);
+    await refreshAreas(['dashboard', 'runs', 'runStorage']);
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    state.runDeletePending = false;
+    updateRunSelectionControls();
+  }
+}
+
 async function cleanupRunHistory(mode) {
   const all = mode === 'all_finished';
   if (all && !confirm('Alle Protokolle wirklich löschen? Dadurch werden alle abgeschlossenen Ausführungsprotokolle einschließlich der geschützten letzten Backup-Stände, alle Benachrichtigungszustellungen und die gespeicherten Quellenstatistiken der vorhandenen Jobs entfernt. Laufende oder wartende Ausführungen bleiben erhalten.')) return;
@@ -4559,6 +4632,21 @@ $('#repo-search').oninput = (event) => { state.repositorySearch = event.target.v
 $('#job-status-filter').onchange = (event) => { state.jobStatus = event.target.value; renderJobs(); };
 $('#runs-filter').onchange = (event) => goToRuns(event.target.value);
 $('#runs-search').oninput = (event) => { state.runSearch = event.target.value; renderRuns(); };
+$('#run-list').onchange = ({target}) => {
+  if (target.dataset.runSelect === undefined) return;
+  const id = Number(target.dataset.runSelect);
+  if (target.checked) state.runSelection.add(id);
+  else state.runSelection.delete(id);
+  updateRunSelectionControls();
+};
+$('#run-select-visible').onchange = ({target}) => {
+  state.runSelection.clear();
+  if (target.checked) {
+    for (const input of $$('#run-list [data-run-select]')) state.runSelection.add(Number(input.dataset.runSelect));
+  }
+  updateRunSelectionControls();
+};
+$('#delete-selected-runs').onclick = deleteSelectedExecutions;
 $('#sync-state').onclick = openCurrentActiveRun;
 $('#refresh').onclick = async (event) => { const release = markButtonBusy(event.currentTarget, 'Aktualisiere …'); try { await loadAll(false); } finally { release(); } };
 $('#close-dialog').onclick = () => { state.liveRunId = null; state.liveLogOffset = 0; state.liveLogSession += 1; state.liveLogRequestPending = false; $('#log-dialog').close(); document.body.classList.remove('run-dialog-open'); };

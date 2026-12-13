@@ -58,6 +58,88 @@ const visible = () => {ctx.renderRepos(); return table.innerHTML.includes("testR
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
+def test_run_log_selection_applies_to_visible_deletable_rows_only():
+    script = Path(__file__).parents[1] / "app/static/app.js"
+    subprocess.run(["node", "-e", r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const src = require("node:fs").readFileSync(process.argv[1], "utf8");
+const part = (start, end) => src.slice(src.indexOf(start), src.indexOf(end, src.indexOf(start)));
+const nodes = new Map(), requests = [], refreshes = [];
+let inputs = [], accepted = false, finishDeletion;
+const node = selector => {
+  if (!nodes.has(selector)) nodes.set(selector, {classList:{toggle(){}}});
+  return nodes.get(selector);
+};
+Object.defineProperty(node("#run-list"), "innerHTML", {
+  set(html) {
+    inputs = [...html.matchAll(/data-run-select="(\d+)"/g)].map(([, runSelect]) => ({dataset:{runSelect}}));
+  },
+});
+const runs = [
+  {id:1, job_name:"Media", status:"failed"},
+  {id:2, job_name:"Media", status:"failed"},
+  {id:3, job_name:"Documents", status:"failed"},
+  {id:4, job_name:"Media", status:"running"},
+  {id:5, job_name:"Media", status:"success", retention_protected:true},
+];
+const ctx = {
+  state:{currentUser:{role:"admin"}, runs, runFilter:"all", runSearch:"",
+         runSelection:new Set(), runDeletePending:false},
+  $:node, $$:()=>inputs, currentLanguage:()=>"de", currentLocale:()=>"de-DE",
+  esc:String, formatDate:()=>"", formatDuration:()=>"", bbmAction:()=>"",
+  DISPLAY_TIME_ZONE:"Europe/Berlin", activeRunStatus:status=>["queued","running"].includes(status),
+  syncRunFilterControls(){}, goToRuns(){}, toast(){},
+  confirm(message){assert(message.includes("(2)")); return accepted},
+  api(path, options) {
+    requests.push([path, options.method, JSON.parse(options.body)]);
+    return new Promise(resolve => {finishDeletion = resolve});
+  },
+  refreshAreas:async areas=>refreshes.push([...areas]),
+};
+vm.createContext(ctx);
+vm.runInContext(
+  part("function runStatusLabel(", "function repositoryAvailabilityChanged(") +
+  part("function setRunFilter(", "function replaceOptions(") +
+  part("async function deleteSelectedExecutions(", "async function cleanupRunHistory(") +
+  part("$('#runs-filter').onchange", "$('#sync-state').onclick"),
+  ctx,
+);
+(async()=>{
+  assert(!ctx.runTable(runs).includes("data-run-select"));
+  ctx.renderRuns();
+  assert.deepEqual(inputs.map(input=>input.dataset.runSelect),["1","2","3"]);
+  inputs[0].checked = true;
+  node("#run-list").onchange({target:inputs[0]});
+  assert(node("#run-select-visible").indeterminate);
+  node("#run-select-visible").onchange({target:{checked:true}});
+  assert(node("#run-select-visible").checked);
+  node("#runs-search").oninput({target:{value:"Media"}});
+  assert.deepEqual([...ctx.state.runSelection],[1,2]);
+  ctx.setRunFilter("failed");
+  assert.deepEqual([...ctx.state.runSelection],[]);
+  ctx.state.runs = runs.filter(run=>run.status==="failed");
+  ctx.renderRuns();
+  node("#run-select-visible").onchange({target:{checked:true}});
+  await node("#delete-selected-runs").onclick();
+  assert.deepEqual(requests,[]);
+  accepted = true;
+  const pending = node("#delete-selected-runs").onclick();
+  assert(node("#delete-selected-runs").disabled);
+  await node("#delete-selected-runs").onclick();
+  assert.deepEqual(requests,[["/runs/delete-selected","POST",{run_ids:[1,2]}]]);
+  finishDeletion({deleted_ids:[1,2]});
+  await pending;
+  assert.deepEqual([...ctx.state.runs].map(run=>run.id),[3]);
+  assert.deepEqual(refreshes,[["dashboard","runs","runStorage"]]);
+  ctx.state.currentUser.role = "user";
+  ctx.renderRuns();
+  assert.equal(inputs.length,0);
+})().catch(err=>{console.error(err);process.exit(1)});
+""", str(script)], check=True, timeout=15)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
 def test_view_polling_visibility_retry_and_expiry():
     script = Path(__file__).parents[1] / "app/static/app.js"
     subprocess.run(["node", "-e", r"""

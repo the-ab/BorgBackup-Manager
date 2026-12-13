@@ -1216,7 +1216,8 @@ body.compact .settings-section { gap: 8px; padding-top: 11px; }
   cursor: pointer;
 }
 .archive-select-control input { margin: 0; }
-.archive-selection-toolbar {
+.archive-selection-toolbar,
+.run-selection-toolbar {
   display: flex;
   flex-wrap: wrap;
   align-items: center;
@@ -1225,7 +1226,10 @@ body.compact .settings-section { gap: 8px; padding-top: 11px; }
   padding-top: 10px;
   border-top: 1px solid var(--line);
 }
-.archive-selection-toolbar .check { margin: 0; }
+.archive-selection-toolbar .check,
+.run-selection-toolbar .check { margin: 0; }
+.run-selection-toolbar { margin-bottom: 10px; }
+.run-selection-cell input { width: auto; margin: 0; }
 .archive-stat-grid {
   grid-template-columns: minmax(11rem, 1.35fr) minmax(8.5rem, .9fr) repeat(3, minmax(7rem, 1fr));
   column-gap: 1.25rem;
