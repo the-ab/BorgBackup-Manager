@@ -275,6 +275,13 @@ class RepositoryIn(BaseModel):
         return values
 
 
+class RepositoryLocationChange(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    previous_location: str = Field(min_length=1, max_length=16000)
+    location: str = Field(min_length=1, max_length=500)
+    external_host_fingerprint: str | None = Field(max_length=120)
+
+
 class RepositoryOut(BaseModel):
     id: int
     name: str
@@ -293,6 +300,7 @@ class RepositoryOut(BaseModel):
     external_host_fingerprint: str | None = None
     validation_error: str | None = None
     validation_details: str | None = None
+    location_change: RepositoryLocationChange | None = None
     validated_at: Any | None = None
     extra_env: dict[str, str] = Field(default_factory=dict)
     borg_server_version: BorgServerVersion | None = None

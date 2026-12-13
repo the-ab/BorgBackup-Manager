@@ -52,6 +52,7 @@ def test_relocated_repository_failure_recommends_explicit_confirmation():
     )
     assert "früheren URL" in summary
     assert "einmalig bestätigen" in summary
+    assert "Manager" in summary and "Backup-Job" not in summary
     assert "previously located" in details
 
 

@@ -2129,14 +2129,19 @@ def repository_init_command(repository: Repository) -> Command:
     )
 
 
-def repository_validation_command(repository: Repository) -> Command:
-    return repository_access_command(
+def repository_validation_command(repository: Repository, *, confirm_location: bool = False) -> Command:
+    command = repository_access_command(
         repository,
         ["borg", "--lock-wait", "30", "info", "--json"],
         # Normal validation must stay concise. OpenSSH -vv output contains
         # hundreds of negotiation lines and obscures the actionable error.
         verbose_ssh=False,
     )
+    if confirm_location:
+        # Only the explicitly approved manager-side info process may accept a move.
+        command.env = {**(command.env or {}), "BORG_RELOCATED_REPO_ACCESS_IS_OK": "yes"}
+        command.preview = "[Standort für Manager bestätigen] " + command.preview
+    return command
 
 
 def repository_size_command(repository: Repository) -> Command:

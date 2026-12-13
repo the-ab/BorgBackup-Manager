@@ -1157,6 +1157,7 @@ def test_admin_can_manage_users_and_operator_cannot_change_infrastructure():
         assert operator_client.get("/api/repositories/999999/archives").status_code == 403
         assert operator_client.post("/api/jobs/999999/actions/backup", headers=BROWSER).status_code == 403
         assert operator_client.post("/api/repositories/999999/test", headers=BROWSER).status_code == 403
+        assert operator_client.post("/api/repositories/999999/confirm-location", headers=BROWSER, json={}).status_code == 403
         assert operator_client.post("/api/runs/999999/cancel", headers=BROWSER).status_code == 403
 
     with TestClient(app) as admin_client:
@@ -1393,6 +1394,78 @@ def test_external_repository_failure_is_concise_and_details_are_persistent(monke
     assert "SSH-Anmeldung abgelehnt" in stored["validation_error"]
     assert "Permission denied" in stored["validation_details"]
     assert "KEX algorithms" not in stored["validation_details"]
+
+
+def test_manager_relocation_is_explicit_bound_to_the_failed_test_and_one_shot(monkeypatch):
+    location = "ssh://backup@example:23/./media"
+    old = "/repositories/old/media"
+    prompt = (
+        f"Warning: The repository at location {location} was previously located at {old}\n"
+        "Do you want to continue? [yN] Aborting.\nRepository access aborted"
+    )
+    commands = []
+
+    async def execute(command, **_kwargs):
+        commands.append(command)
+        if len(commands) < 3:
+            return 2, "", prompt
+        return 0, "{}", ""
+
+    async def no_probe(_repository_id):
+        return None
+
+    monkeypatch.setattr(service, "execute", execute)
+    monkeypatch.setattr(service, "refresh_external_repository_storage", no_probe)
+    with TestClient(app) as client:
+        created = client.post("/api/repositories", headers=AUTH, json={
+            "name": f"moved-{time.time_ns()}", "managed": False, "location": location,
+            "scan_external_host_key": False, "borg_server_version": "1.4",
+            "external_known_hosts": "[example]:23 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEUdWrG3dnKa9pj3X6CSpTSHZ2jwzp1UgSyGgtyY+XJf",
+            "encryption_mode": "none",
+        }).json()
+        base = f"/api/repositories/{created['id']}"
+        approval = dict(previous_location=old, location=location,
+                        external_host_fingerprint=created["external_host_fingerprint"])
+
+        def current():
+            return next(row for row in client.get("/api/repositories", headers=AUTH).json()
+                        if row["id"] == created["id"])
+
+        def queued(action, data):
+            response = client.post(f"{base}/{action}", headers=AUTH, json=data)
+            assert response.status_code == 202, response.text
+            return wait_for_run_terminal(client, response.json()["run_id"])
+
+        assert created["location_change"] is None
+        assert client.post(base + "/confirm-location", headers=AUTH, json=approval).status_code == 409
+        failed = queued("test", {})
+        assert failed["status"] == "failed"
+        assert "Standort für Manager bestätigen" in failed["diagnosis"]["action"]
+        assert current()["location_change"] == approval
+        assert "Manager" in current()["validation_error"]
+        assert client.post(base + "/confirm-location", headers=AUTH, json={}).status_code == 422
+        for key in approval:
+            stale = {**approval, key: "changed"}
+            assert client.post(base + "/confirm-location", headers=AUTH, json=stale).status_code == 409
+        assert queued("test", approval)["status"] == "failed"
+        confirmed = queued("confirm-location", approval)
+        assert confirmed["status"] == "success"
+        assert confirmed["action"] == "repository-confirm-location"
+        assert confirmed["job_id"] is None
+        stored = current()
+        assert stored["initialized"] and stored["validated_at"]
+        assert stored["location_change"] is stored["validation_error"] is stored["validation_details"] is None
+        assert client.post(base + "/confirm-location", headers=AUTH, json=approval).status_code == 409
+        assert client.post(f"/api/runs/{confirmed['id']}/retry", headers=AUTH).status_code == 400
+        assert queued("test", {})["status"] == "success"
+
+    assert [cmd.env.get("BORG_RELOCATED_REPO_ACCESS_IS_OK") for cmd in commands] == [None, None, "yes", None]
+    for cmd in commands:
+        assert cmd.env["BORG_REPO"] == location
+        assert cmd.env["BORG_REMOTE_PATH"] == "borg-1.4"
+        assert cmd.env["BORG_SECURITY_DIR"] == str(runner.MANAGER_BORG_SECURITY_DIR)
+        assert cmd.manager_cache_repository_id == created["id"]
+        assert cmd.argv[-2:] == ["info", "--json"]
 
 
 def test_external_repository_refresh_size_persists_successful_storage_probe(monkeypatch):
@@ -1927,6 +2000,7 @@ def test_run_diagnosis_detects_relocated_repository_prompt():
     )
     assert diagnosis["title"] == "Repository-Standort geändert"
     assert "einmalige Sicherheitsbestätigung" in diagnosis["detail"]
+    assert "Im Backup-Job" in diagnosis["action"]
 
 
 def test_location_confirmation_lock_diagnosis_distinguishes_external_lock():

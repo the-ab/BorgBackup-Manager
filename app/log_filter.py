@@ -14,6 +14,7 @@ _ERROR_MARKERS = (
     "cannot", "can't", "could not", "unable", "not available", "authentication",
     "host key verification failed", "network is unreachable", "broken pipe",
     "file changed while we backed it up", "errno",
+    "was previously located at", "repository access aborted",
 )
 _TRACE_CONTEXT_PREFIXES = (
     "file ", "platform:", "linux:", "borg:", "pid:", "cwd:", "sys.argv:",

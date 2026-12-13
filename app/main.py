@@ -90,7 +90,7 @@ from app.external_repository import (
     public_key_from_private, repository_location_uses_ssh, scan_repository_host_key,
     storage_probe_target_from_location,
 )
-from app.repository_diagnostics import compact_repository_diagnostic
+from app.repository_diagnostics import compact_repository_diagnostic, manager_location_change, relocated_from
 from app.system_network import sample_manager_network
 from app.header_network import discover_interfaces as discover_header_network_interfaces, sample_interfaces as sample_header_network_interfaces
 from app.system_diagnostics import repository_access_diagnostic
@@ -159,6 +159,7 @@ from app.schemas import (
     RepositoryIn,
     RepositoryImportIn,
     RepositoryOut,
+    RepositoryLocationChange,
     RepositoryUpdate,
     RestoreIn,
     RunCleanupIn,
@@ -356,6 +357,7 @@ def repo_out(
         external_host_fingerprint=row.external_host_fingerprint,
         validation_error=row.validation_error,
         validation_details=row.validation_details,
+        location_change=manager_location_change(row),
         validated_at=row.validated_at,
         size_bytes=row.size_bytes,
         original_size_bytes=row.original_size_bytes,
@@ -2723,6 +2725,12 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
                 external_credentials = await prepare_external_repository_credentials(data, row)
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
+        if db.scalar(select(Run.id).where(
+            Run.repository_id == row_id,
+            Run.action.in_(["repository-test", "repository-confirm-location"]),
+            Run.status.in_(["queued", "running"]),
+        ).limit(1)):
+            raise HTTPException(409, "Repository kann während der Verbindungsprüfung nicht geändert werden.")
         row.name = data.name
         if data.enabled is not None:
             try:
@@ -2822,6 +2830,21 @@ async def test_repository(repository_id: int) -> dict:
         run_id = queue_repository_action(
             repository_id, "test", subject="Repository-Verbindung prüfen",
             refresh_size_after=False,
+        )
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(409, str(exc)) from exc
+    return {"status": "queued", "repository_id": repository_id, "run_id": run_id, "access_mode": "manager-local"}
+
+
+@app.post("/api/repositories/{repository_id}/confirm-location", status_code=202, dependencies=admin_protected)
+async def confirm_manager_repository_location(repository_id: int, change: RepositoryLocationChange) -> dict:
+    """Repeat the failed manager test with one explicit location confirmation."""
+    try:
+        run_id = queue_repository_action(
+            repository_id, "confirm-location", change.model_dump(),
+            subject="Standort für Manager bestätigen", refresh_size_after=False,
         )
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
@@ -3988,7 +4011,11 @@ def run_json(
         warning_summary = warning_summary_from_json(row.warning_summary_json)
     if not warning_summary and row.status == "warning" and row.action == "backup":
         warning_summary = parse_borg_warnings(diagnostic_text) or unresolved_warning_summary()
-    diagnosis = (warning_diagnosis(warning_summary) or diagnose_run(diagnostic_text, "")) if row.status in {"failed", "warning"} else None
+    diagnosis = None
+    if row.status in {"failed", "warning"}:
+        diagnosis = warning_diagnosis(warning_summary) or diagnose_run(
+            diagnostic_text, "", manager=row.action not in {"backup", "restore", "probe", "confirm-location"},
+        )
     if (
         row.action == "confirm-location"
         and row.status == "failed"
@@ -4156,7 +4183,7 @@ def run_json(
     }
 
 
-def diagnose_run(output: str, error: str) -> dict | None:
+def diagnose_run(output: str, error: str, *, manager: bool = False) -> dict | None:
     text = f"{output}\n{error}".lower()
     connection_closed = "connection closed by remote host" in text and "is borg working on the server" in text
     if connection_closed:
@@ -4193,11 +4220,16 @@ def diagnose_run(output: str, error: str) -> dict | None:
             "detail": "Der Client ist kompatibel und wird nicht blockiert, liegt aber unter dem empfohlenen Stand.",
             "action": "Bei Gelegenheit auf Borg 1.4.x aktualisieren.",
         }
-    if "was previously located at" in text and ("do you want to continue" in text or "repository access aborted" in text):
+    if relocated_from(text):
         return {
             "title": "Repository-Standort geändert",
             "detail": "Borg hat dieselbe Repository-ID unter einer anderen URL erkannt und wartet auf eine einmalige Sicherheitsbestätigung.",
-            "action": "Im Backup-Job unter Mehr → Prüfen den geänderten Repository-Standort bestätigen und danach den Verbindungstest erneut starten.",
+            "action": (
+                "Unter Repositories die Verbindung prüfen und „Standort für Manager bestätigen“ wählen. "
+                "Die Bestätigung im Backup-Job gilt nur für das jeweilige Gerät."
+                if manager else
+                "Im Backup-Job unter Mehr → Prüfen den geänderten Repository-Standort bestätigen und danach den Verbindungstest erneut starten."
+            ),
         }
     passphrase_errors = (
         "incorrect passphrase",
