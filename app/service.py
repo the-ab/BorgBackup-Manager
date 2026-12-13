@@ -45,7 +45,7 @@ from app.repository_sizes import (
 from app.archive_cache import invalidate_archive_cache, store_archive_cache
 from app.archive_mounts import archive_mount_is_active
 from app.repository_cache import clear_repository_manager_cache, clear_repository_manager_cache_locks
-from app.repository_diagnostics import compact_repository_diagnostic
+from app.repository_diagnostics import compact_repository_diagnostic, manager_location_change
 from app.repository_io import (
     Mount, NfsProbeBusy, NfsTargetChanged, check_nfs_repository, kernel_mounts, lexical_path,
     nfs_mount, nfs_server_io_bytes,
@@ -2345,7 +2345,8 @@ def queue_repository_action(
             raise LookupError("Repository not found")
         if not repository.enabled:
             raise ValueError("Repository ist deaktiviert")
-        if action != "test" and not repository.initialized:
+        validation = action in {"test", "confirm-location"}
+        if not validation and not repository.initialized:
             raise ValueError("Repository is not initialized")
         if repository.storage_path and not managed_repository_present(repository):
             raise ValueError("Verwaltetes Repository ist derzeit nicht verfügbar; Mount prüfen und Status erneut aktualisieren")
@@ -2359,9 +2360,12 @@ def queue_repository_action(
 
         archive_snapshot = None
         run_action = action
-        if action == "test":
-            command = repository_validation_command(repository)
-            run_action = "repository-test"
+        if validation:
+            confirm = action == "confirm-location"
+            if confirm and manager_location_change(repository) != payload:
+                raise ValueError("Standortbestätigung nicht mehr aktuell. Verbindung erneut prüfen.")
+            command = repository_validation_command(repository, confirm_location=confirm)
+            run_action = "repository-confirm-location" if confirm else "repository-test"
         elif action == "compact":
             command = repository_compact_command(repository)
         elif action == "delete-archive":
@@ -2387,7 +2391,7 @@ def queue_repository_action(
         db.commit()
         run_id = run.id
 
-    if action == "test":
+    if validation:
         task = asyncio.create_task(execute_repository_validation(run_id, repository_id, command))
     else:
         task = asyncio.create_task(

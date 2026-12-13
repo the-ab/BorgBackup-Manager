@@ -1,4 +1,4 @@
-# Installation und Betrieb – BorgBackup Manager 1.4.5
+# Installation und Betrieb – BorgBackup Manager 1.4.6
 
 Die englische Standardanleitung befindet sich in `INSTALLATION.md`. Diese Datei ist die deutsche Ausgabe gemäß der einheitlichen `.de.md`-Namenskonvention.
 
@@ -20,7 +20,7 @@ Der Container selbst basiert auf Debian 13 Trixie und installiert Borg 1.4.x.
 Der ZIP-Dateiname enthält die Version, der enthaltene Hauptordner jedoch nicht:
 
 ```text
-BorgBackup-Manager-1.4.5.zip
+BorgBackup-Manager-1.4.6.zip
 └── BorgBackup-Manager/
 ```
 
@@ -28,7 +28,7 @@ Installation unter `/opt`:
 
 ```bash
 cd /opt
-unzip /pfad/BorgBackup-Manager-1.4.5.zip
+unzip /pfad/BorgBackup-Manager-1.4.6.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh restore-backup.sh recovery.sh
 ```
@@ -75,7 +75,7 @@ Das Skript erzeugt `.env` und die persistenten Verzeichnisse. Beim ersten Contai
 
 Passwörter werden als scrypt-Prüfwerte gespeichert. Controller-, Repository-SSH- und TLS-Privatschlüssel, Repository-Passphrasen sowie Borg-Keyfiles werden verschlüsselt in `security.db` abgelegt. `master.key` ist der einzige externe Vertrauensanker und besitzt Modus `0600`. Laufzeitdateien werden ausschließlich unter `/run/bbm-secrets` materialisiert.
 
-Beim geführten Quellcode-Build lautet der lokale Image-Name `borgbackup-manager:latest`. Das veröffentlichte Image steht als `ghcr.io/the-ab/borgbackup-manager:latest` und versionsfest als `ghcr.io/the-ab/borgbackup-manager:v1.4.5` bereit. Containername ist `borgbackup-manager`, interner Hostname `bbm`.
+Beim geführten Quellcode-Build lautet der lokale Image-Name `borgbackup-manager:latest`. Das veröffentlichte Image steht als `ghcr.io/the-ab/borgbackup-manager:latest` und versionsfest als `ghcr.io/the-ab/borgbackup-manager:v1.4.6` bereit. Containername ist `borgbackup-manager`, interner Hostname `bbm`.
 
 ### Installation ausschließlich mit dem GHCR-Image
 
@@ -109,7 +109,7 @@ docker compose ps
 docker compose logs --tail=200 borg-manager
 ```
 
-`BBM_IMAGE_TAG=latest` verwendet `ghcr.io/the-ab/borgbackup-manager:latest`. Für einen kontrollierten Versionsstand kann beispielsweise `BBM_IMAGE_TAG=v1.4.5` gesetzt werden. Ein Update des Image-Stacks erfolgt durch Anpassen des Tags beziehungsweise erneutes `docker compose pull` und danach `docker compose up -d`. Die persistenten Hostpfade bleiben dabei erhalten.
+`BBM_IMAGE_TAG=latest` verwendet `ghcr.io/the-ab/borgbackup-manager:latest`. Für einen kontrollierten Versionsstand kann beispielsweise `BBM_IMAGE_TAG=v1.4.6` gesetzt werden. Ein Update des Image-Stacks erfolgt durch Anpassen des Tags beziehungsweise erneutes `docker compose pull` und danach `docker compose up -d`. Die persistenten Hostpfade bleiben dabei erhalten.
 
 Beim ersten Start prüft der Entrypoint den Mount `/repositories` mit der konfigurierten `BBM_BORG_UID` und `BBM_BORG_GID`. Ist der Mount leer und nur wegen der automatischen Docker-Anlage `root` zugeordnet, wird ausschließlich das Stammverzeichnis auf die konfigurierte UID/GID gesetzt und für den Eigentümer lesbar, beschreibbar und betretbar gemacht. Es erfolgt ausdrücklich kein `chown -R`. Enthält das Verzeichnis bereits Daten, werden keine Eigentümer automatisch geändert. In diesem Fall müssen die Rechte oder ACLs auf dem Host passend korrigiert werden. Bei NFS mit `root_squash` ist die Berechtigung serverseitig beziehungsweise über passende numerische UID/GID zu setzen.
 
@@ -198,7 +198,7 @@ Daten- und Repository-Pfad dürfen nicht identisch sein. Die neuen Standardpfade
 
 ## 4. Bestehende v1.3.5-Installation übernehmen
 
-Direkte Updates auf v1.4.5 werden von jeder regulär gestarteten v1.3.5-Installation unterstützt. Harmlose zusätzliche Tabellen oder Spalten aus früheren Updates werden automatisch verlustfrei normalisiert. Frühere Versionen können möglicherweise nicht mehr direkt aktualisiert werden, weil historische Übergangspfade nicht Bestandteil des aktuellen Pakets sind.
+Direkte Updates auf v1.4.6 werden von jeder regulär gestarteten v1.3.5-Installation unterstützt. Harmlose zusätzliche Tabellen oder Spalten aus früheren Updates werden automatisch verlustfrei normalisiert. Frühere Versionen können möglicherweise nicht mehr direkt aktualisiert werden, weil historische Übergangspfade nicht Bestandteil des aktuellen Pakets sind.
 
 Für eine unterstützte Bestandsinstallation müssen `.env`, das persistente Datenverzeichnis und der Repository-Pfad unverändert weiterverwendet werden. Niemals `docker compose down -v` oder das Löschen von `/docker_data/borgbackup-manager` verwenden. Der normale Weg ist das geprüfte `update.sh`; es sichert den Zustand, bereinigt `.env`, baut das Image neu und führt bei einem fehlgeschlagenen Start soweit möglich ein Rollback aus.
 
@@ -555,12 +555,9 @@ Ein Job kann gelöscht werden, obwohl Archive vorhanden sind. Archive werden dab
 
 ### Repository unter neuer URL
 
-Die Meldung `The repository at location ... was previously located at ...` bedeutet nicht, dass SSH oder das Repository defekt sind. Borg hat dieselbe Repository-ID bereits unter einem anderen Standort im Sicherheitsstatus des Backup-Clients gespeichert. Nach einem beabsichtigten Umzug oder einer neuen Einbindung:
+Beim Wechsel vom NFS-Mount auf SSH kann Borg dieselbe Repository-ID an einem neuen Standort erkennen. Manager und Backupgeräte speichern den Standort getrennt. Bei der Meldung `was previously located at` zuerst **Repositories → Verbindung prüfen** ausführen. Nach der fehlgeschlagenen Prüfung als Administrator **Standort für Manager bestätigen** wählen. Bisherigen Pfad, neues Ziel und SSH-Fingerprint prüfen. Nur bei einem beabsichtigten Wechsel desselben Repositorys bestätigen. Der Manager führt die Prüfung einmalig erneut aus. Ein Backupjob ist dafür nicht erforderlich.
 
-1. SSH-Fingerprint, Repository-Ziel und neuen Pfad prüfen.
-2. beim betroffenen Job **Mehr → Prüfen → Geänderten Repository-Standort bestätigen** auswählen. Mehrere Jobs desselben Geräts und Repositorys verwenden automatisch denselben Bestätigungslauf; unterschiedliche Geräte werden nacheinander eingereiht. Borg wartet dabei bis zu 600 Sekunden auf eine aktive Repository-Sperre.
-3. die Sicherheitsabfrage bestätigen.
-4. anschließend **Verbindung prüfen** erneut ausführen.
+Meldet auch ein Backupgerät einen Standortwechsel, beim zugehörigen Job **Mehr → Prüfen → Geänderten Repository-Standort bestätigen** verwenden. Mehrere Jobs desselben Geräts und Repositorys teilen sich den Bestätigungslauf. Unterschiedliche Geräte werden nacheinander eingereiht. Auf den Geräten wartet Borg bis zu 600 Sekunden auf eine aktive Repository-Sperre. Den Sicherheitsstatus von Borg beibehalten.
 
 Die Freigabe gilt nur für den einmaligen Prüflauf und setzt `BORG_RELOCATED_REPO_ACCESS_IS_OK=yes` nicht dauerhaft. Sie ist ausschließlich Administratoren zugänglich. Ein normaler Backup-Lauf akzeptiert einen Standortwechsel nie automatisch.
 
@@ -853,17 +850,17 @@ Das unter **Einstellungen** konfigurierbare Aktualisierungsintervall ist nur ein
 
 ### Unterstützte Baseline
 
-v1.4.5 behält v1.3.5 als einmalige Rückwärtskompatibilitätsgrenze bei. Jede regulär gestartete v1.3.5-Installation kann direkt aktualisiert werden. Historische Updatehilfen, additive Vor-v1.3.5-Schemamigrationen, alte API-Aliase und veraltete Backupformate sind nicht mehr enthalten.
+v1.4.6 behält v1.3.5 als einmalige Rückwärtskompatibilitätsgrenze bei. Jede regulär gestartete v1.3.5-Installation kann direkt aktualisiert werden. Historische Updatehilfen, additive Vor-v1.3.5-Schemamigrationen, alte API-Aliase und veraltete Backupformate sind nicht mehr enthalten.
 
 Vor dem Update ein frisches verschlüsseltes Manager-Backup erstellen und prüfen sowie das neue ZIP mit der SHA-256-Datei verifizieren. Für eine regulär gestartete v1.3.5-Installation ist keine zusätzliche Bereinigung und kein manueller SQLite-Befehl erforderlich. Anschließend ausführen:
 
 ```bash
 bash update.sh \
-  --file updates/BorgBackup-Manager-1.4.5.zip \
+  --file updates/BorgBackup-Manager-1.4.6.zip \
   --sha256 <SHA-256>
 ```
 
-Der Updater lehnt Quellversionen unter v1.3.5 ab. Beim Start akzeptiert v1.4.5 jedes vollständige v1.3.5-Manager- und Security-Schema, erstellt geschützte Sicherheitskopien, kopiert sämtliche aktuellen Tabellen in das exakte aktuelle Schema und vergleicht Zeilenzahlen, SHA-256-Inhalte, Fremdschlüssel und SQLite-Integrität. Erst danach werden ungenutzte Zusatzobjekte wie `archive_mounts` entfernt. Fehlende aktuelle Tabellen oder Spalten kennzeichnen weiterhin einen tatsächlich älteren, nicht unterstützten Stand. Kann eine ältere Installation nicht zuerst v1.3.5 erreichen, wird v1.4.5 sauber neu installiert und ein unterstütztes Manager-Backup ab v1.3.5 wiederhergestellt.
+Der Updater lehnt Quellversionen unter v1.3.5 ab. Beim Start akzeptiert v1.4.6 jedes vollständige v1.3.5-Manager- und Security-Schema, erstellt geschützte Sicherheitskopien, kopiert sämtliche aktuellen Tabellen in das exakte aktuelle Schema und vergleicht Zeilenzahlen, SHA-256-Inhalte, Fremdschlüssel und SQLite-Integrität. Erst danach werden ungenutzte Zusatzobjekte wie `archive_mounts` entfernt. Fehlende aktuelle Tabellen oder Spalten kennzeichnen weiterhin einen tatsächlich älteren, nicht unterstützten Stand. Kann eine ältere Installation nicht zuerst v1.3.5 erreichen, wird v1.4.6 sauber neu installiert und ein unterstütztes Manager-Backup ab v1.3.5 wiederhergestellt.
 
 ## 23. Healthchecks
 

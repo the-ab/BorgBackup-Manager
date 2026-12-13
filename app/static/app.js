@@ -797,7 +797,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.4.5`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.4.6`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -1387,6 +1387,8 @@ function renderRepos() {
         ? `<button class="danger ghost" title="Nur verwenden, wenn das Repository tatsächlich gelöscht wurde – nicht bei einem nur ausgehängten Mount." ${bbmAction('resetRepositoryState', repo.id)}>Zurücksetzen</button>`
         : `<button class="secondary" ${bbmAction('initRepository', repo.id)} ${repo.enabled ? '' : 'disabled'}>Initialisieren</button>`
       : '';
+    const locationButton = repo.enabled && repo.location_change && state.currentUser?.role === 'admin'
+      ? `<button type="button" class="secondary" ${bbmAction('testRepository', repo.id, true)}>Standort für Manager bestätigen</button>` : '';
     const cacheButton = state.currentUser?.role === 'admin'
       ? `<button class="secondary" ${bbmAction('clearRepositoryCache', repo.id)} ${repo.managed && !repositoryReady ? 'disabled' : ''}>Cache löschen</button>` : '';
     const compactButton = state.currentUser?.role === 'admin'
@@ -1398,7 +1400,7 @@ function renderRepos() {
       <td data-label="Pfad/Zugriff"><code class="repo-location">${esc(repo.location)}</code><small>${repo.managed ? 'direkt im Manager-Container' : 'Managerzugriff per SSH'}</small></td>
       <td data-label="Nutzung">${jobs.length} Job(s)<small>${hosts} Gerät(e)</small></td>
       <td data-label="Größe" class="repo-size-cell">${sizeInfo}</td>
-      <td data-label="Aktionen"><div class="table-actions repo-table-actions">${initButton}<button class="secondary" ${bbmAction('testRepository', repo.id)} ${repo.enabled ? '' : 'disabled'}>Verbindung prüfen</button>${cacheButton}${!repo.managed && repo.external_ssh_public_key ? `<button class="secondary" ${bbmAction('copyRepositoryPublicKey', repo.id)}>Public Key</button>` : ''}${sizeButton}${compactButton}<button class="secondary" ${bbmAction('openRepositoryArchives', repo.id)} ${repositoryReady ? '' : 'disabled'}>Archive</button><button class="secondary" ${bbmAction('editRepository', repo.id)}>Bearbeiten</button><button class="${repo.enabled ? 'danger ghost' : 'secondary'}" ${bbmAction('setRepositoryEnabled', repo.id, !repo.enabled)}>${repo.enabled ? 'Deaktivieren' : 'Aktivieren'}</button><button class="danger ghost" ${bbmAction('removeEntity', 'repositories', repo.id)}>Löschen</button></div></td>
+      <td data-label="Aktionen"><div class="table-actions repo-table-actions">${initButton}<button class="secondary" ${bbmAction('testRepository', repo.id)} ${repo.enabled ? '' : 'disabled'}>Verbindung prüfen</button>${locationButton}${cacheButton}${!repo.managed && repo.external_ssh_public_key ? `<button class="secondary" ${bbmAction('copyRepositoryPublicKey', repo.id)}>Public Key</button>` : ''}${sizeButton}${compactButton}<button class="secondary" ${bbmAction('openRepositoryArchives', repo.id)} ${repositoryReady ? '' : 'disabled'}>Archive</button><button class="secondary" ${bbmAction('editRepository', repo.id)}>Bearbeiten</button><button class="${repo.enabled ? 'danger ghost' : 'secondary'}" ${bbmAction('setRepositoryEnabled', repo.id, !repo.enabled)}>${repo.enabled ? 'Deaktivieren' : 'Aktivieren'}</button><button class="danger ghost" ${bbmAction('removeEntity', 'repositories', repo.id)}>Löschen</button></div></td>
     </tr>`;
   }).join('');
   $('#repo-list').innerHTML = `<div class="table-scroll repository-table-scroll"><table class="data-table repositories-table"><thead><tr><th>Status / ID</th><th>Belegung</th><th>Repository</th><th>Pfad/Zugriff</th><th>Nutzung</th><th>Größe</th><th>Aktionen</th></tr></thead><tbody>${rows}</tbody></table></div>`;
@@ -2820,9 +2822,26 @@ async function compactRepository(id) {
   } finally { release(); }
 }
 
-async function testRepository(id) {
+async function testRepository(id, confirmLocation = false) {
   const repo = state.repos.find((item) => item.id === id);
+  if (!repo?.enabled) return;
   const english = currentLanguage() === 'en';
+  const change = repo.location_change;
+  if (confirmLocation) {
+    if (!change || state.currentUser?.role !== 'admin') return;
+    const prompt = [
+      english ? `Confirm the new location of “${repo.name}” for the manager?` : `Neuen Standort von „${repo.name}“ für den Manager bestätigen?`,
+      '',
+      `${english ? 'Previous' : 'Bisher'}: ${change.previous_location}`,
+      `${english ? 'New' : 'Neu'}: ${change.location}`,
+      ...(change.external_host_fingerprint ? [`SSH-Fingerprint: ${change.external_host_fingerprint}`] : []),
+      '',
+      english
+        ? 'Verify the path and SSH fingerprint first. Continue only if this is the same repository and the move was intentional. The manager will test it once. Backup devices keep their own settings.'
+        : 'Prüfe zuerst den Zielpfad und den SSH-Fingerprint. Bestätige nur, wenn du dasselbe Repository bewusst umgezogen hast. Der Manager prüft es einmalig. Die Einstellungen der Backupgeräte bleiben unverändert.',
+    ].join('\n');
+    if (!confirm(prompt)) return;
+  }
   const release = markButtonBusy(actionButton(), english ? 'Queueing connection test …' : 'Verbindung wird eingereiht …');
   setRepositoryStatus(
     `${repo?.name || 'Repository'}: ${english ? 'connection test is being queued' : 'Verbindungsprüfung wird eingereiht'} …`,
@@ -2833,7 +2852,10 @@ async function testRepository(id) {
     'pending', true,
   );
   try {
-    const result = await api(`/repositories/${id}/test`, {method: 'POST'});
+    const result = confirmLocation
+      ? await api(`/repositories/${id}/confirm-location`, {method: 'POST', body: JSON.stringify(change)})
+      : await api(`/repositories/${id}/test`, {method: 'POST'});
+    clearRepositoryStatus();
     await refreshAreas(['dashboard', 'runs', 'repositories']);
     watchRunCompletion(result.run_id, {areas: ['dashboard', 'runs', 'repositories'], repositoryId: id});
     toast(english ? `Repository test #${result.run_id} queued` : `Repository-Prüfung #${result.run_id} eingereiht`);

@@ -3,6 +3,8 @@ from __future__ import annotations
 import os
 import re
 
+from app.models import Repository
+
 
 _PERMISSION_PATH_RE = re.compile(
     r"Permission(?:Error)?:?\s*(?:\[Errno 13\]\s*)?Permission denied:\s*[\"\'](?P<path>[^\"\']+)[\"\']",
@@ -35,6 +37,30 @@ _NOISE_PATTERNS = (
 )
 
 
+def relocated_from(text: str) -> str | None:
+    """Extract Borg's previous location only from a rejected relocation prompt."""
+    lowered = text.lower()
+    if "repository access aborted" not in lowered and "do you want to continue" not in lowered:
+        return None
+    match = re.search(
+        r"the repository at location [^\r\n]+? was previously located at ([^\r\n]+)",
+        text, re.IGNORECASE,
+    )
+    return match.group(1).strip() if match else None
+
+
+def manager_location_change(repository: Repository) -> dict[str, str | None] | None:
+    """Bind the admin's decision to the failed manager test and its current target."""
+    previous = relocated_from(repository.validation_details or "")
+    if not repository.validation_error or not previous:
+        return None
+    return {
+        "previous_location": previous,
+        "location": repository.storage_path or repository.location,
+        "external_host_fingerprint": repository.external_host_fingerprint,
+    }
+
+
 def compact_repository_diagnostic(output: str, error: str, return_code: int) -> tuple[str, str]:
     """Return a concise user message and copyable technical details.
 
@@ -54,10 +80,10 @@ def compact_repository_diagnostic(output: str, error: str, return_code: int) -> 
             f"Zugriff auf Repository-Datei verweigert: {path}. "
             f"Eigentümer und Leserechte prüfen; der Manager greift als UID:GID {uid}:{gid} zu."
         )
-    elif "was previously located at" in lowered and ("do you want to continue" in lowered or "repository access aborted" in lowered):
+    elif relocated_from(raw):
         summary = (
             "Borg hat dieses Repository unter einer früheren URL gespeichert. "
-            "Den geänderten Repository-Standort beim betroffenen Backup-Job einmalig bestätigen."
+            "Unter Repositories die Verbindung prüfen und den Standort für den Manager einmalig bestätigen."
         )
     elif "lock.exclusive" in lowered and any(marker in lowered for marker in (
         "/data/borg-cache/",

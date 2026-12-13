@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.4.6 — Standortwechsel im Manager bestätigen
+
+- Nach einem Wechsel vom lokalen Mount auf SSH erkennt „Verbindung prüfen“ die Standortwarnung von Borg. Administratoren können unter „Repositories“ den alten Pfad, das neue Ziel und den SSH-Fingerprint vergleichen und den Standort für den Manager einmalig bestätigen.
+- Die Bestätigung startet eine erneute Prüfung mit `borg info`. Die Bestätigung am Backupgerät bleibt davon unabhängig. Die Repository-Zeile und das Laufprotokoll zeigen jetzt, wo die Freigabe erforderlich ist.
+
 ## v1.4.5 — Verfügbarkeit und schnellere Übersichten
 
 - Beim Einreihen von Backup-Jobs liest BBM Repository-Status und Speicherplatz auf NFS gemeinsam im Hintergrund. Vor dem Schreiben prüft BBM das Ziel erneut.

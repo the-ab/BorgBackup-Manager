@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.4.6 — Confirm a repository move in the manager
+
+- When switching from a local mount to SSH, “Test connection” now recognizes Borg's location warning. Administrators can compare the old path, new target and SSH fingerprint under Repositories and confirm the move once for the manager.
+- Confirmation repeats the check with `borg info`. Backup devices retain their own decisions. The repository row and run log now explain where to confirm the move.
+
 ## v1.4.5 — Availability and faster overview pages
 
 - When queuing backups, BBM samples both NFS repository presence and free space in a background worker. It checks the target again before writing.
