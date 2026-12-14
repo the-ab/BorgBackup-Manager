@@ -138,3 +138,16 @@ def test_ui_contains_diagnostic_log_tabs_and_repository_browser():
     assert "access: 'Noch kein Zugriffs- oder Authentifizierungsereignis protokolliert.'" in javascript
     assert "/data/logs/debug.log" in entrypoint
     assert "rotate_log /data/logs/debug.log" in entrypoint
+
+
+@pytest.mark.parametrize(("cause", "title"), [
+    ("Stillstand bestätigt. Seit 60 Minuten kein Backup-Fortschritt.", "Backup wegen Stillstand beendet"),
+    ("Maximale Backup-Laufzeit von 300 Minuten erreicht.", "Gesamtlaufzeit des Backups erreicht"),
+    ("NFS-Repository nicht verfügbar: Keine Antwort", "NFS-Repository nicht verfügbar"),
+])
+def test_controlled_stop_retains_cause_over_borg_sigint(cause, title):
+    from app.log_filter import extract_error_output, strip_borg_item_lines
+
+    preview = strip_borg_item_lines(extract_error_output(cause))
+    assert extract_error_output(preview) == cause
+    assert main_module.diagnose_run("Error: Got Ctrl-C / SIGINT.", preview)["title"] == title

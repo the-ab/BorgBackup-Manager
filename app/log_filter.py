@@ -15,6 +15,8 @@ _ERROR_MARKERS = (
     "host key verification failed", "network is unreachable", "broken pipe",
     "file changed while we backed it up", "errno",
     "was previously located at", "repository access aborted",
+    "stillstand bestätigt.", "maximale backup-laufzeit von ", "nfs-repository nicht verfügbar",
+    "nfs-repository vor backup nicht verfügbar", "speicherplatz-sperre",
 )
 _TRACE_CONTEXT_PREFIXES = (
     "file ", "platform:", "linux:", "borg:", "pid:", "cwd:", "sys.argv:",

@@ -4194,6 +4194,24 @@ def run_json(
 
 def diagnose_run(output: str, error: str, *, manager: bool = False) -> dict | None:
     text = f"{output}\n{error}".lower()
+    if "stillstand bestätigt. seit " in text:
+        return {
+            "title": "Backup wegen Stillstand beendet",
+            "detail": "Borg meldete keinen Fortschritt. Die Prozessmessungen zeigten keine E/A- oder CPU-Aktivität.",
+            "action": "Letzte Aktivität, Quellgerät und Repository prüfen. Bei langsamen Medien die Fristen im Job anpassen.",
+        }
+    if "maximale backup-laufzeit von " in text:
+        return {
+            "title": "Gesamtlaufzeit des Backups erreicht",
+            "detail": "Das im Job eingestellte Zeitlimit wurde erreicht.",
+            "action": "Unter Laufzeit und Stillstand die maximale Gesamtlaufzeit anpassen. 0 bedeutet unbegrenzt.",
+        }
+    if "nfs-repository nicht verfügbar:" in text or "nfs-repository vor backup nicht verfügbar:" in text:
+        return {
+            "title": "NFS-Repository nicht verfügbar",
+            "detail": "Die NFS-Prüfung konnte das ursprüngliche Ziel nicht bestätigen.",
+            "action": "NFS-Server, Mount und Repository-Sperre vor einem erneuten Start prüfen.",
+        }
     connection_closed = "connection closed by remote host" in text and "is borg working on the server" in text
     if connection_closed:
         banner_seen = any(marker in text for marker in (
