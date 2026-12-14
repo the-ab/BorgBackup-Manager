@@ -141,6 +141,7 @@ from app.schemas import (
     HostScanIn,
     HostSshActionIn,
     HostSshActionOut,
+    DEFAULT_CREATE_OPTIONS,
     JobIn,
     JobOut,
     BackupScheduleIn,
@@ -749,11 +750,13 @@ def apply_job(row: Job, data: JobIn) -> None:
     source_paths_json = json.dumps(data.source_paths)
     exclude_patterns_json = json.dumps(data.exclude_patterns)
     create_options_json = json.dumps(data.create_options)
+    previous = json.loads(row.create_options_json or "{}")
     statistics_inputs_changed = any((
         row.host_id is not None and row.host_id != data.host_id,
         row.source_paths_json not in {None, source_paths_json},
         row.exclude_patterns_json not in {None, exclude_patterns_json},
-        row.create_options_json not in {None, create_options_json},
+        any(previous.get(key, DEFAULT_CREATE_OPTIONS[key]) != data.create_options[key]
+            for key in ("one_file_system", "exclude_caches", "exclude_nodump")),
     ))
     row.name = data.name
     row.host_id = data.host_id
