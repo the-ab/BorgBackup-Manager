@@ -161,7 +161,7 @@ async def test_explicit_runtime_in_minutes_and_guard_abort(monkeypatch):
 
     monkeypatch.setattr(asyncio, "wait", simulate_timeout)
     code, _, error = await runner.execute(cmd, abort_event=asyncio.Event())
-    assert code == 124 and "3 Minuten" in error
+    assert code == 124 and "3 Min." in error
     monkeypatch.setattr(asyncio, "wait", wait)
     event = asyncio.Event()
     event.set()
@@ -189,6 +189,7 @@ async def test_live_warning_recovery_and_stall(clock, monkeypatch):
         assert event.is_set() and "Stillstand" in state["reason"]
         assert bw.get_run_watch(777)["warning"]
         assert len(log) == 4 and "wieder Fortschritt" in log[1]
+        assert "Seit 1 Min. kein" in log[0]
     finally:
         bw.clear_run_watch(777)
     assert bw.get_run_watch(777) is None

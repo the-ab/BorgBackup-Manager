@@ -2625,7 +2625,7 @@ async def execute(
         except TimeoutError:
             if command.backup_policy is not None:
                 await stop_process_gracefully()
-                reason = f"Maximale Backup-Laufzeit von {command.backup_policy.max_minutes} Minuten erreicht."
+                reason = f"Maximale Backup-Laufzeit von {command.backup_policy.max_minutes} Min. erreicht."
                 return 124, output_parts["stdout"].decode(errors="replace"), reason
             if not await wait_after_signal(signal.SIGTERM, 5):
                 await wait_after_signal(signal.SIGKILL, 5)

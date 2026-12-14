@@ -3724,6 +3724,11 @@ function applyBackupLimits(form, options = {}) {
 function syncBackupLimits(form) {
   const fields = form.elements;
   const enabled = fields.stall_monitor.checked;
+  if (!enabled && (!fields.stall_warn_minutes.validity.valid || !fields.stall_abort_minutes.validity.valid)) {
+    // Switching off during an incomplete edit must not submit invalid thresholds.
+    fields.stall_warn_minutes.value = 30;
+    fields.stall_abort_minutes.value = 60;
+  }
   fields.stall_warn_minutes.readOnly = fields.stall_abort_minutes.readOnly = !enabled;
   fields.stall_abort_minutes.min = Math.max(2, Number(fields.stall_warn_minutes.value) + 1);
 }

@@ -151,7 +151,7 @@ class BackupWatch:
                 _live[run_id] = snapshot
             if snapshot["warning"] and not self.warned:
                 log_writer.append(
-                    f"\nSTILLSTANDSPRÜFUNG: Seit {self.policy.warn_minutes} Minuten kein "
+                    f"\nSTILLSTANDSPRÜFUNG: Seit {self.policy.warn_minutes} Min. kein "
                     "messbarer Fortschritt. Prozessaktivität wird geprüft.\n"
                 )
             elif self.warned and not snapshot["warning"]:
