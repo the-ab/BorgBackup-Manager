@@ -1,6 +1,6 @@
 # BorgBackup Manager — `.env` for the GHCR deployment
 
-Version v1.4.7 is published as an update ZIP and a prebuilt GHCR image from the same release commit.
+Version v1.4.8 is published as an update ZIP and a prebuilt GHCR image from the same release commit.
 
 This guide documents the `.env` configuration used together with the `compose.yaml` in this directory for a standalone deployment from the published container image.
 
@@ -38,7 +38,7 @@ Keep the host `.env` next to `compose.yaml`. Compose uses it to resolve variable
 
 | Variable | Default | Purpose |
 |---|---:|---|
-| `BBM_IMAGE_TAG` | `latest` | GHCR tag to deploy. Pin a release such as `v1.4.7` for reproducible installations. |
+| `BBM_IMAGE_TAG` | `latest` | GHCR tag to deploy. Pin a release such as `v1.4.8` for reproducible installations. |
 | `TZ` | `Europe/Berlin` | Time zone used by the Web UI, schedules, and Borg processes. Use a valid IANA time-zone name. |
 | `BBM_HTTPS_PORT` | `8443` | HTTPS Web UI port published on the Docker host. |
 | `BBM_REPOSITORY_SSH_PORT` | `2222` | SSH port published on the Docker host for Borg repository access. |
@@ -61,13 +61,13 @@ BBM_IMAGE_TAG=latest
 `latest` follows the most recently published image. Prefer a fixed release for controlled deployments:
 
 ```dotenv
-BBM_IMAGE_TAG=v1.4.7
+BBM_IMAGE_TAG=v1.4.8
 ```
 
 This selects:
 
 ```text
-ghcr.io/the-ab/borgbackup-manager:v1.4.7
+ghcr.io/the-ab/borgbackup-manager:v1.4.8
 ```
 
 ## Network and TLS
@@ -343,13 +343,13 @@ These values limit uploaded backup files and extracted content, protecting the m
 
 ### `BBM_COMMAND_TIMEOUT`
 
-Maximum runtime of a single Borg or system command in seconds:
+Default timeout for helper commands and archive maintenance in seconds
 
 ```dotenv
 BBM_COMMAND_TIMEOUT=86400
 ```
 
-The value must be positive. Long-running backups may require a correspondingly high limit.
+This value must be positive. For `borg create`, use **Runtime and stalls** in the job editor. Existing jobs also default to unlimited runtime. BBM warns after 30 minutes without progress and stops only after at least 60 minutes of confirmed inactivity.
 
 ## Initial Web UI settings
 

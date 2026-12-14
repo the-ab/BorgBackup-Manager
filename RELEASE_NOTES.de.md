@@ -1,5 +1,13 @@
 # Release Notes
 
+## v1.4.8 — Laufzeit und Stillstand
+
+Neue und bestehende Jobs haben beim Erstellen des Archivs standardmäßig keine feste Laufzeitgrenze. Unter **Laufzeit und Stillstand** warnt BBM nach 30 Minuten ohne Fortschritt. Nach insgesamt 60 Minuten kann BBM den Lauf kontrolliert beenden, wenn wiederholte Messungen einen stillstehenden Borg-Prozess bestätigen. Die Live-Ansicht zeigt die letzte Aktivität und den Überwachungsstatus. Fortschritt setzt die Frist zurück.
+
+BBM wertet Dateizähler, Datenmengen und Dateistatus aus. Auf Linux-Geräten mit Python 3 und lesbaren Prozessdaten prüft BBM zusätzlich Lese-, Schreib- und CPU-Aktivität von Borg. Bei fehlenden Messwerten oder unklarem Warten auf einen SSH-Unterprozess bleibt es bei der Warnung. Netzwerkverkehr anderer Prozesse zählt nicht. Ein solcher Lauf kann manuelles Eingreifen erfordern.
+
+Beide Fristen sind Minuten ab der letzten Aktivität. Die Abbruchfrist muss länger als die Warnfrist sein. Eine ausdrücklich gesetzte maximale Gesamtlaufzeit beendet auch aktive Backups. 0 bedeutet unbegrenzt. NFS-Prüfung, Speicherplatzschutz, SSH-Verbindungsgrenzen und manuelles Abbrechen bleiben unabhängig wirksam. `BBM_COMMAND_TIMEOUT` gilt weiterhin für andere Befehle, zum Beispiel die Archivpflege.
+
 ## v1.4.7 — Ausgewählte Ausführungsprotokolle löschen
 
 - Administratoren können einzelne oder alle sichtbaren Protokolle aus der gefilterten Liste auswählen und gemeinsam löschen. Vor dem Löschen erscheint eine Bestätigung. Aktive Läufe und geschützte letzte Backup-Protokolle bleiben erhalten.

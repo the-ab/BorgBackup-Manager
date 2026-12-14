@@ -798,7 +798,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.4.7`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.4.8`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -2992,6 +2992,23 @@ function renderWarningCauses(summary) {
   box.classList.remove('hidden');
 }
 
+function backupWatchHtml(watch, english) {
+  if (!watch) return '';
+  const pick = (de, en) => english ? en : de;
+  const age = watch.last_activity_seconds;
+  const elapsed = age == null ? pick('noch kein Messwert', 'awaiting first reading')
+    : pick(`vor ${age} s`, `${age} s ago`);
+  let status = watch.enabled ? pick('aktiv', 'active') : pick('aus', 'off');
+  if (watch.warning) status = watch.process_visible
+    ? pick('Kein Fortschritt – Prozess wird geprüft', 'No progress – checking process')
+    : pick('Kein Fortschritt – Prozessdaten fehlen', 'No progress – process data unavailable');
+  const limit = watch.max_minutes ? `${watch.max_minutes} min` : pick('unbegrenzt', 'unlimited');
+  return `<div class="backup-watch${watch.warning ? ' warning-text' : ''}" data-i18n-skip>
+    <span>${pick('Letzte Aktivität', 'Last activity')} <b>${esc(elapsed)}</b></span>
+    <span>${pick('Stillstandsüberwachung', 'Stall monitoring')} <b>${esc(status)}</b></span>
+    <span>${pick('Zeitlimit', 'Runtime limit')} <b>${esc(limit)}</b></span></div>`;
+}
+
 function renderBackupProgress(run, active) {
   const box = $('#log-backup-progress');
   if (!box) return;
@@ -3001,11 +3018,12 @@ function renderBackupProgress(run, active) {
     return;
   }
   const english = String(currentLocale()).toLowerCase().startsWith('en');
+  const watchHtml = backupWatchHtml(run.backup_watch, english);
   const progress = run.backup_progress;
   const activity = run.backup_item_activity || {};
   box.classList.remove('hidden');
   if (!progress) {
-    box.innerHTML = `<div class="backup-progress-head"><strong>${english ? 'Live progress' : 'Live-Fortschritt'}</strong><span>${english ? 'Waiting for Borg progress data …' : 'Warte auf Borg-Fortschrittsdaten …'}</span></div><progress max="100"></progress>`;
+    box.innerHTML = `<div class="backup-progress-head"><strong>${english ? 'Live progress' : 'Live-Fortschritt'}</strong><span>${english ? 'Waiting for Borg progress data …' : 'Warte auf Borg-Fortschrittsdaten …'}</span></div><progress max="100"></progress>${watchHtml}`;
     return;
   }
   const files = Number(progress.files || 0);
@@ -3061,6 +3079,7 @@ function renderBackupProgress(run, active) {
   box.innerHTML = `
     <div class="backup-progress-head"><strong>${english ? 'Live progress' : 'Live-Fortschritt'}</strong><span>${esc(percentLabel)}</span></div>
     ${progressTag}
+    ${watchHtml}
     <div class="backup-progress-grid">
       <div><span>${english ? 'Files processed' : 'Dateien verarbeitet'}</span><strong>${esc(filesLabel)}</strong></div>
       <div><span>${english ? 'Original' : 'Original'}</span><strong>${esc(originalLabel)}</strong></div>
@@ -3693,10 +3712,27 @@ function toggleRepositoryMode() {
   $('#encryption-help').textContent = (importing ? 'Bestehendes Repository: ' : '') + (help[mode] || '');
 }
 
+function applyBackupLimits(form, options = {}) {
+  const fields = form.elements;
+  fields.stall_monitor.checked = options.stall_monitor !== false;
+  fields.stall_warn_minutes.value = options.stall_warn_minutes ?? 30;
+  fields.stall_abort_minutes.value = options.stall_abort_minutes ?? 60;
+  fields.max_runtime_minutes.value = options.max_runtime_minutes ?? 0;
+  syncBackupLimits(form);
+}
+
+function syncBackupLimits(form) {
+  const fields = form.elements;
+  const enabled = fields.stall_monitor.checked;
+  fields.stall_warn_minutes.readOnly = fields.stall_abort_minutes.readOnly = !enabled;
+  fields.stall_abort_minutes.min = Math.max(2, Number(fields.stall_warn_minutes.value) + 1);
+}
+
 function resetJobForm() {
   dirtyViews.delete('jobs');
   const form = $('#job-form'); form.reset(); form.elements.id.value = ''; form.elements.enabled.checked = true;
   form.elements.one_file_system.checked = true; form.elements.exclude_caches.checked = true; form.elements.exclude_nodump.checked = true; form.elements.numeric_ids.checked = false; form.elements.list_files.checked = false;
+  applyBackupLimits(form);
   form.elements.files_cache.value = 'ctime,size,inode'; form.elements.checkpoint_interval.value = 1800;
   form.elements.manual_prune_after_backup.checked = false; form.elements.manual_compact_after_prune.checked = false;
   $('#archive-prefix-hint').textContent = 'Automatisches Präfix wird nach dem Speichern erzeugt.';
@@ -3715,6 +3751,7 @@ function editJob(id) {
   for (const key of ['last', 'hourly', 'daily', 'weekly', 'monthly', 'yearly']) form.elements[key].value = job.prune_options[key] ?? 0;
   for (const key of ['one_file_system', 'exclude_caches', 'exclude_nodump', 'numeric_ids']) form.elements[key].checked = Boolean(options[key]);
   form.elements.list_files.checked = options.list_files !== false;
+  applyBackupLimits(form, options);
   form.elements.files_cache.value = options.files_cache || 'ctime,size,inode'; form.elements.checkpoint_interval.value = options.checkpoint_interval || 1800; form.elements.enabled.checked = job.enabled;
   form.elements.manual_prune_after_backup.checked = Boolean(job.manual_prune_after_backup); form.elements.manual_compact_after_prune.checked = Boolean(job.manual_compact_after_prune);
   $('#archive-prefix-hint').textContent = 'Effektiver Archivname: ' + job.archive_prefix + job.archive_template;
@@ -3782,7 +3819,11 @@ bindForm('#job-form', (form) => {
   const compression = form.get('compression') === 'custom' ? form.get('compression_custom').trim() : form.get('compression');
   if (!compression) throw new Error('Kompressionsspezifikation fehlt');
   const id = form.get('id');
-  const createOptions = {one_file_system: form.get('one_file_system') === 'on', exclude_caches: form.get('exclude_caches') === 'on', exclude_nodump: form.get('exclude_nodump') === 'on', numeric_ids: form.get('numeric_ids') === 'on', list_files: form.get('list_files') === 'on', files_cache: form.get('files_cache'), checkpoint_interval: +form.get('checkpoint_interval')};
+  const createOptions = {one_file_system: form.get('one_file_system') === 'on', exclude_caches: form.get('exclude_caches') === 'on', exclude_nodump: form.get('exclude_nodump') === 'on', numeric_ids: form.get('numeric_ids') === 'on', list_files: form.get('list_files') === 'on', files_cache: form.get('files_cache'), checkpoint_interval: +form.get('checkpoint_interval'),
+    stall_monitor: form.has('stall_monitor'),
+    stall_warn_minutes: +(form.get('stall_warn_minutes') ?? 30),
+    stall_abort_minutes: +(form.get('stall_abort_minutes') ?? 60),
+    max_runtime_minutes: +form.get('max_runtime_minutes')};
   return api(id ? `/jobs/${id}` : '/jobs', {method: id ? 'PUT' : 'POST', body: JSON.stringify({name: form.get('name'), host_id: +form.get('host_id'), repository_id: +form.get('repository_id'), source_paths: lines(form.get('source_paths')), exclude_patterns: lines(form.get('exclude_patterns')), archive_template: form.get('archive_template'), compression, prune_options: Object.fromEntries(['last', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'].map((key) => [key, +form.get(key)]).filter(([, value]) => value > 0)), create_options: createOptions, manual_prune_after_backup: form.get('manual_prune_after_backup') === 'on', manual_compact_after_prune: form.get('manual_compact_after_prune') === 'on', enabled: form.get('enabled') === 'on'})});
 }, ['dashboard', 'jobs', 'hosts', 'repositories', 'schedules']);
 
@@ -4685,6 +4726,8 @@ $('#cancel-job-edit').onclick = () => state.entityEditForm === $('#job-form') ? 
 $('#cancel-schedule-edit').onclick = resetScheduleForm;
 $('#schedule-target-mode').onchange = toggleScheduleTarget;
 $('#job-form').elements.compression.onchange = toggleCompressionMode;
+$('#backup-limits').addEventListener('input', () => syncBackupLimits($('#job-form')));
+$('#backup-limits').addEventListener('invalid', () => { $('#backup-limits').open = true; }, true);
 $('#schedule-mode').onchange = updateSchedulePreview;
 $('#add-schedule-time').onclick = () => { addScheduleTime('02:00'); updateSchedulePreview(); };
 $$('#schedule-weekdays input').forEach((input) => input.onchange = updateSchedulePreview);
