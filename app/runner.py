@@ -13,6 +13,7 @@ from pathlib import Path, PurePosixPath
 from typing import Awaitable, Callable, Iterable
 from urllib.parse import urlsplit
 
+from app.backup_watch import BackupPolicy, monitored_create
 from app.borg_compat import version_probe_shell
 from app.config import (
     APP_TIMEZONE_NAME,
@@ -53,6 +54,7 @@ class Command:
     allow_active_archive_mount: bool = False
     # Bound at admission so a detached mount cannot redirect a queued backup.
     nfs_backup_target: tuple[str, Mount] | None = None
+    backup_policy: BackupPolicy | None = None
 
 
 class CommandCancelled(RuntimeError):
@@ -378,6 +380,8 @@ cancel_child() {
     # On minimal clients without Python the shell may force background children
     # to inherit SIGINT=ignored, so TERM is used as the portable graceful signal.
     signal_child "$graceful_signal"
+    # A stopped client needs to resume to handle the pending cancellation.
+    signal_child CONT
     count=0
     while child_running && [ "$count" -lt 200 ]; do
       sleep 0.1
@@ -784,7 +788,7 @@ printf '%s\\n' '----------------------------------------------------------------
 printf '%s\\n' '------------------------------------------------------------------------------'
 {network_monitor}
 {file_list_header}
-{shlex.join(parts)}
+{shlex.join(monitored_create(parts) if options["stall_monitor"] else parts)}
 bbm_rc=$?
 bbm_stop_network_monitor 2>/dev/null || true
 printf '%s\\n' '------------------------------------------------------------------------------'
@@ -798,7 +802,12 @@ fi
 printf '%s\\n' '=============================================================================='
 exit "$bbm_rc"
 """.strip()
-    return _ssh_argv(job.host, ["sh", "-c", script], _remote_env(job.repository))
+    command = _ssh_argv(job.host, ["sh", "-c", script], _remote_env(job.repository))
+    command.backup_policy = BackupPolicy(
+        options["stall_monitor"], options["stall_warn_minutes"],
+        options["stall_abort_minutes"], options["max_runtime_minutes"],
+    )
+    return command
 
 
 def source_stats_command(job: Job) -> Command:
@@ -2586,6 +2595,9 @@ async def execute(
         abort_task: asyncio.Task[bool] | None = None
         try:
             timeout = command.timeout_seconds if command.timeout_seconds is not None else COMMAND_TIMEOUT
+            if command.backup_policy is not None:
+                # The global budget remains in force for non-create operations.
+                timeout = command.backup_policy.max_minutes * 60 or None
             if abort_event is None:
                 await asyncio.wait_for(asyncio.shield(process_tasks), timeout=timeout)
             else:
@@ -2611,6 +2623,10 @@ async def execute(
                 else:
                     raise TimeoutError
         except TimeoutError:
+            if command.backup_policy is not None:
+                await stop_process_gracefully()
+                reason = f"Maximale Backup-Laufzeit von {command.backup_policy.max_minutes} Min. erreicht."
+                return 124, output_parts["stdout"].decode(errors="replace"), reason
             if not await wait_after_signal(signal.SIGTERM, 5):
                 await wait_after_signal(signal.SIGKILL, 5)
             await asyncio.gather(process_tasks, return_exceptions=True)

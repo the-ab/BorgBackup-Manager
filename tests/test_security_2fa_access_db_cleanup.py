@@ -228,3 +228,27 @@ def test_profile_page_and_backup_upload_layout_are_compact():
     cache_start = html.index('id="cache-backup-form"')
     assert manager_start < manager_end < upload_start < cache_start
     assert '<div class="backup-manager-column">' in html
+
+
+def test_multi_day_live_and_queued_runs_are_protected_during_maintenance(monkeypatch):
+    from app import service
+
+    with SessionLocal() as db:
+        old = datetime.now(timezone.utc) - timedelta(days=4)
+        rows = [Run(action="backup", status=status, command_preview="", created_at=old)
+                for status in ("queued", "running")]
+        db.add_all(rows)
+        db.commit()
+        ids = {row.id for row in rows}
+    initial = database_cleanup_preview()["stale_active_runs"]
+    monkeypatch.setattr(service, "_executing_run_ids", ids)
+    try:
+        assert database_cleanup_preview()["stale_active_runs"] == initial - 2
+        cleanup_manager_database(create_safety_copy=False, vacuum=False)
+        with SessionLocal() as db:
+            assert {db.get(Run, i).status for i in ids} == {"running", "queued"}
+    finally:
+        with SessionLocal() as db:
+            for i in ids:
+                db.delete(db.get(Run, i))
+            db.commit()

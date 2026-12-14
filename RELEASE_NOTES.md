@@ -1,5 +1,13 @@
 # Release Notes
 
+## v1.4.8 — Runtime and stalls
+
+New and existing jobs have no default time limit for archive creation. Under **Runtime and stalls**, BBM warns after 30 minutes without progress. After a total of 60 minutes it can request a controlled stop if repeated measurements confirm a stalled Borg process. The live view shows the last activity and monitoring status. Progress resets the timer.
+
+BBM tracks file counts, data volumes and file status. On Linux devices with Python 3 and readable process data it also checks Borg reads, writes and CPU activity. Missing samples or an ambiguous wait for an SSH subprocess trigger only a warning. Traffic from other processes does not count. Manual intervention may be necessary.
+
+Both thresholds are minutes since the last activity. The stop threshold must exceed the warning threshold. An explicit maximum runtime also stops active backups. Set it to 0 for unlimited runtime. NFS checks, storage protection, SSH connection limits and manual cancellation remain independent. `BBM_COMMAND_TIMEOUT` still applies to other commands such as archive maintenance.
+
 ## v1.4.7 — Delete selected run logs
 
 - Administrators can select individual run logs or all visible logs from the current filtered list. Deletion requires confirmation and preserves active runs and protected latest backup logs.

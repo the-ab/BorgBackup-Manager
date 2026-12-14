@@ -17,6 +17,7 @@ from sqlalchemy.orm import Session, joinedload
 from app.borg_compat import classify_borg_version, parse_borg_version, version_tuple
 from app.borg_stats import merge_archive_statistics, parse_archive_listing, parse_borg_info
 from app.archive_metadata import sort_archives_newest_first
+from app.backup_watch import BackupWatch, clear_run_watch
 from app.borg_progress import (
     BorgItemActivityStreamFilter, BorgNetworkStreamFilter, BorgProgressStreamFilter,
     BorgRestoreProgressStreamFilter, clear_run_live_activity, clear_run_progress,
@@ -710,6 +711,20 @@ def _run_schedule_key(run: Run) -> str | None:
     return f"schedule-name:{name}" if name else None
 
 
+def live_execution_ids() -> set[int]:
+    with _active_run_lock:
+        live_task_ids: set[int] = set()
+        stale_task_ids: list[int] = []
+        for candidate_id, task in _active_run_tasks.items():
+            if not isinstance(task, asyncio.Task) or task.done() or task.get_loop().is_closed():
+                stale_task_ids.append(candidate_id)
+                continue
+            live_task_ids.add(candidate_id)
+        for candidate_id in stale_task_ids:
+            _active_run_tasks.pop(candidate_id, None)
+        return live_task_ids | set(_executing_run_ids)
+
+
 def _execution_plan(
     db, *, current_run_id: int | None = None
 ) -> tuple[set[int], dict[int, dict[str, int | str]]]:
@@ -726,17 +741,7 @@ def _execution_plan(
         .where(Run.status.in_(["queued", "running"]))
         .order_by(Run.id)
     ).all()
-    with _active_run_lock:
-        live_task_ids: set[int] = set()
-        stale_task_ids: list[int] = []
-        for candidate_id, task in _active_run_tasks.items():
-            if not isinstance(task, asyncio.Task) or task.done() or task.get_loop().is_closed():
-                stale_task_ids.append(candidate_id)
-                continue
-            live_task_ids.add(candidate_id)
-        for candidate_id in stale_task_ids:
-            _active_run_tasks.pop(candidate_id, None)
-        live_run_ids = live_task_ids | set(_executing_run_ids)
+    live_run_ids = live_execution_ids()
     if current_run_id is not None:
         live_run_ids.add(current_run_id)
     rows = [row for row in rows if row.id in live_run_ids]
@@ -1315,6 +1320,8 @@ async def _execute_run_inner(
         if action == "backup" else None
     )
     network_filter = BorgNetworkStreamFilter() if action == "backup" else None
+    watch: BackupWatch | None = None
+    watch_task: asyncio.Task[None] | None = None
     last_flush = 0.0
     flush_lock = asyncio.Lock()
     log_writer = RunLogWriter(run_id, log_file_max_bytes)
@@ -1368,11 +1375,13 @@ async def _execute_run_inner(
         # Borg's --progress stream is useful for the WebUI but would create
         # thousands of carriage-return frames in the permanent run log. Extract
         # it only from stderr and keep the remaining byte stream unchanged.
-        persisted = data
+        persisted = watch.feed(data) if watch and stream == "stdout" else data
         if progress_filter is not None and stream == "stderr":
             persisted, progress = progress_filter.feed(data)
             if progress is not None:
                 set_run_progress(run_id, progress)
+                if watch:
+                    watch.observe(progress)
             if network_filter is not None:
                 persisted, network_activity = network_filter.feed(persisted)
                 if network_activity is not None:
@@ -1381,6 +1390,8 @@ async def _execute_run_inner(
                 persisted, item_activity = item_activity_filter.feed(persisted)
                 if item_activity is not None:
                     set_run_item_activity(run_id, item_activity)
+                    if watch:
+                        watch.activity()
         elif restore_progress_filter is not None and stream == "stderr":
             persisted, restore_progress = restore_progress_filter.feed(data)
             if restore_progress is not None:
@@ -1542,6 +1553,13 @@ async def _execute_run_inner(
                 )
             )
 
+        if action == "backup" and command.backup_policy is not None:
+            watch = BackupWatch(command.backup_policy)
+            if storage_abort_event is None:
+                storage_abort_event = asyncio.Event()
+            watch_task = asyncio.create_task(
+                watch.monitor(run_id, storage_abort_event, storage_abort_state, log_writer)
+            )
         code, output, error = await execute(
             command,
             on_output=append_output,
@@ -1552,6 +1570,14 @@ async def _execute_run_inner(
                 "reason", "Backup durch Repository-Speicherprüfung beendet"
             ),
         )
+        if watch_task is not None:
+            watch_task.cancel()
+            await asyncio.gather(watch_task, return_exceptions=True)
+            watch_task = None
+            if watch.carry:
+                log_writer.append_bytes(watch.carry)
+            if code == 124:
+                log_writer.append(f"\nABBRUCH: {error}\n")
         if storage_monitor_task is not None:
             storage_monitor_task.cancel()
             await asyncio.gather(storage_monitor_task, return_exceptions=True)
@@ -1666,6 +1692,10 @@ async def _execute_run_inner(
         if storage_monitor_task is not None:
             storage_monitor_task.cancel()
             await asyncio.gather(storage_monitor_task, return_exceptions=True)
+        if watch_task is not None:
+            watch_task.cancel()
+            await asyncio.gather(watch_task, return_exceptions=True)
+        clear_run_watch(run_id)
         live_log_flush_task.cancel()
         await asyncio.gather(live_log_flush_task, return_exceptions=True)
         log_writer.close()

@@ -1044,3 +1044,16 @@ def test_restore_baseline_helper_is_valid_python_and_emits_control_record(job, m
     compile(argv[3], "<bbm-restore-baseline>", "exec")
     assert r"\x1eBBMRESTORE\tBASELINE" in argv[3]
     assert captured["supervised"] is True
+
+
+def test_legacy_backup_inherits_stall_monitor_but_no_wall_clock_limit(job):
+    command = backup_command(job)
+    assert command.backup_policy.enabled
+    assert command.backup_policy.max_minutes == 0
+    assert "BBMIO" in command.argv[-1]
+    job.create_options_json = json.dumps({"stall_monitor": False, "max_runtime_minutes": 420})
+    command = backup_command(job)
+    assert not command.backup_policy.enabled
+    assert command.backup_policy.max_minutes == 420
+    assert "BBMIO" not in command.argv[-1]
+    assert repository_command(job, "version").backup_policy is None

@@ -30,6 +30,10 @@ DEFAULT_CREATE_OPTIONS: dict[str, Any] = {
     "list_files": True,
     "files_cache": "ctime,size,inode",
     "checkpoint_interval": 1800,
+    "stall_monitor": True,
+    "stall_warn_minutes": 30,
+    "stall_abort_minutes": 60,
+    "max_runtime_minutes": 0,
 }
 
 
@@ -601,11 +605,17 @@ def validate_create_options(values: dict[str, Any]) -> dict[str, Any]:
     unknown = set(merged) - set(DEFAULT_CREATE_OPTIONS)
     if unknown:
         raise ValueError(f"unsupported create option: {sorted(unknown)[0]}")
-    for key in ("one_file_system", "exclude_caches", "exclude_nodump", "numeric_ids", "list_files"):
+    for key in ("one_file_system", "exclude_caches", "exclude_nodump", "numeric_ids", "list_files", "stall_monitor"):
         if not isinstance(merged[key], bool):
             raise ValueError(f"{key} must be boolean")
     if merged["files_cache"] not in FILES_CACHE_MODES:
         raise ValueError("unsupported Borg files-cache mode")
+    for key in ("stall_warn_minutes", "stall_abort_minutes", "max_runtime_minutes"):
+        minimum = 0 if key == "max_runtime_minutes" else 1
+        if type(merged[key]) is not int or not minimum <= merged[key] <= 525600:
+            raise ValueError(f"{key} must be an integer between {minimum} and 525600 minutes")
+    if merged["stall_abort_minutes"] <= merged["stall_warn_minutes"]:
+        raise ValueError("stall_abort_minutes must be greater than stall_warn_minutes")
     checkpoint = merged["checkpoint_interval"]
     if isinstance(checkpoint, bool) or not isinstance(checkpoint, int) or not 60 <= checkpoint <= 86400:
         raise ValueError("checkpoint_interval must be between 60 and 86400 seconds")

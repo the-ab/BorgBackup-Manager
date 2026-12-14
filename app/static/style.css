@@ -2503,3 +2503,5 @@ body.entity-edit-dialog-open { overflow: hidden; }
   .profile-settings-grid { grid-template-columns: 1fr; }
   .profile-two-factor-card { grid-column: auto; }
 }
+
+.backup-watch { display: flex; flex-wrap: wrap; gap: .35rem 1.25rem; font-size: .88rem; overflow-wrap: anywhere; }

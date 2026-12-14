@@ -6,27 +6,27 @@
 <meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>BorgBackup Manager</title>
 <meta content="#174c46" name="theme-color"/>
-<link href="/static/favicon.svg?v=1.4.7" rel="icon" type="image/svg+xml"/>
-<script src="/static/theme-init.js?v=1.4.7"></script>
-<link href="/static/style.css?v=1.4.7" rel="stylesheet"/>
+<link href="/static/favicon.svg?v=1.4.8" rel="icon" type="image/svg+xml"/>
+<script src="/static/theme-init.js?v=1.4.8"></script>
+<link href="/static/style.css?v=1.4.8" rel="stylesheet"/>
 </head>
 <body>
 <div class="login-shell" id="login">
 <form class="login-card" id="login-form">
-<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.4.7"/>
+<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.4.8"/>
 <p class="eyebrow">BorgBackup Manager</p>
 <h1>Zentrale für deine Backups.</h1>
 <label>Benutzername<input autocomplete="username" autofocus="" id="login-username" required="" type="text"/></label>
 <label>Passwort<input autocomplete="current-password" id="login-password" required="" type="password"/></label>
 <label class="hidden" id="login-second-factor-field">2FA-Code oder Wiederherstellungscode<input autocomplete="one-time-code" id="login-second-factor" maxlength="32" type="text"/><small>Authenticator-Code oder einmaligen Wiederherstellungscode eingeben.</small></label>
 <button type="submit">Verwaltung öffnen</button>
-<p class="login-version">Version <b id="login-version">v1.4.7</b></p>
+<p class="login-version">Version <b id="login-version">v1.4.8</b></p>
 <p class="error" id="login-error"></p>
 </form>
 </div>
 <div class="app-shell hidden" id="app">
 <aside>
-<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.4.7"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
+<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.4.8"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
 <nav id="main-navigation">
 <span class="nav-label">Betrieb</span>
 <button class="active" data-view="dashboard">Übersicht</button>
@@ -240,6 +240,15 @@
 <label>Datei-Cache<select name="files_cache"><option value="ctime,size,inode">ctime,size,inode – Standard</option><option value="mtime,size,inode">mtime,size,inode</option><option value="ctime,size">ctime,size</option><option value="mtime,size">mtime,size</option><option value="rechunk,ctime">rechunk,ctime</option><option value="rechunk,mtime">rechunk,mtime</option><option value="disabled">deaktiviert</option></select></label>
 <label>Checkpoint (Sekunden)<input max="86400" min="60" name="checkpoint_interval" type="number" value="1800"/></label>
 </div>
+</details>
+<details class="job-options" id="backup-limits"><summary>Laufzeit und Stillstand</summary>
+<div class="option-grid compact-options">
+<label class="check"><input checked="" name="stall_monitor" type="checkbox"/> Stillstandsüberwachung aktivieren</label>
+<label>Warnung nach (Minuten)<input required="" min="1" max="525599" name="stall_warn_minutes" type="number" value="30"/></label>
+<label>Abbruch bei bestätigtem Stillstand (Minuten)<input required="" min="2" max="525600" name="stall_abort_minutes" type="number" value="60"/></label>
+<label>Maximale Gesamtlaufzeit (Minuten)<input required="" min="0" max="525600" name="max_runtime_minutes" type="number" value="0"/></label>
+</div>
+<p class="hint">0 bedeutet unbegrenzte Gesamtlaufzeit. Ohne bestätigten Stillstand bleibt es bei der Warnung. Speicherplatzschutz und NFS-Prüfung bleiben unabhängig aktiv.</p>
 </details>
 <details class="job-options"><summary>Aufbewahrung</summary>
 <div class="retention-grid">
@@ -586,6 +595,6 @@
 </dialog>
 </main>
 </div>
-<script src="/static/i18n.js?v=1.4.7"></script><script src="/static/app.js?v=1.4.7"></script>
+<script src="/static/i18n.js?v=1.4.8"></script><script src="/static/app.js?v=1.4.8"></script>
 </body>
 </html>

@@ -3238,6 +3238,14 @@ def test_editing_job_source_configuration_clears_stale_source_statistics():
     assert row.source_file_count == 10
     assert json.loads(row.source_stats_detail_json)['sources']
 
+    legacy = {key: value for key, value in DEFAULT_CREATE_OPTIONS.items()
+              if not key.startswith("stall_") and key != "max_runtime_minutes"}
+    row.create_options_json = json.dumps(legacy)
+    unchanged.create_options.update(stall_warn_minutes=20, max_runtime_minutes=7200)
+    main_module.apply_job(row, unchanged)
+    assert row.source_size_bytes == 1000 and row.source_file_count == 10
+    assert json.loads(row.create_options_json)["stall_warn_minutes"] == 20
+
     changed = unchanged.model_copy(update={'source_paths': ['/srv/data', '/etc']})
     main_module.apply_job(row, changed)
     assert row.source_size_bytes is None
