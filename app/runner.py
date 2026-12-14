@@ -380,6 +380,8 @@ cancel_child() {
     # On minimal clients without Python the shell may force background children
     # to inherit SIGINT=ignored, so TERM is used as the portable graceful signal.
     signal_child "$graceful_signal"
+    # A stopped client needs to resume to handle the pending cancellation.
+    signal_child CONT
     count=0
     while child_running && [ "$count" -lt 200 ]; do
       sleep 0.1

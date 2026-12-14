@@ -711,6 +711,20 @@ def _run_schedule_key(run: Run) -> str | None:
     return f"schedule-name:{name}" if name else None
 
 
+def live_execution_ids() -> set[int]:
+    with _active_run_lock:
+        live_task_ids: set[int] = set()
+        stale_task_ids: list[int] = []
+        for candidate_id, task in _active_run_tasks.items():
+            if not isinstance(task, asyncio.Task) or task.done() or task.get_loop().is_closed():
+                stale_task_ids.append(candidate_id)
+                continue
+            live_task_ids.add(candidate_id)
+        for candidate_id in stale_task_ids:
+            _active_run_tasks.pop(candidate_id, None)
+        return live_task_ids | set(_executing_run_ids)
+
+
 def _execution_plan(
     db, *, current_run_id: int | None = None
 ) -> tuple[set[int], dict[int, dict[str, int | str]]]:
@@ -727,17 +741,7 @@ def _execution_plan(
         .where(Run.status.in_(["queued", "running"]))
         .order_by(Run.id)
     ).all()
-    with _active_run_lock:
-        live_task_ids: set[int] = set()
-        stale_task_ids: list[int] = []
-        for candidate_id, task in _active_run_tasks.items():
-            if not isinstance(task, asyncio.Task) or task.done() or task.get_loop().is_closed():
-                stale_task_ids.append(candidate_id)
-                continue
-            live_task_ids.add(candidate_id)
-        for candidate_id in stale_task_ids:
-            _active_run_tasks.pop(candidate_id, None)
-        live_run_ids = live_task_ids | set(_executing_run_ids)
+    live_run_ids = live_execution_ids()
     if current_run_id is not None:
         live_run_ids.add(current_run_id)
     rows = [row for row in rows if row.id in live_run_ids]

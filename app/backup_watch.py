@@ -26,7 +26,7 @@ while os.getppid() == pid:
         # A sleeping client can be waiting on an active repository, e.g.
         # during commit. Do not infer a hang from that client alone.
         with open(root + "task/%d/children" % pid) as f:
-            if f.read().strip():
+            if set(f.read().split()) - {str(os.getpid())}:
                 state = "?"
     if os.getppid() != pid:
         break
@@ -79,8 +79,10 @@ class BackupWatch:
         self.policy = policy
         self.started = self.last_activity = time.monotonic()
         self.progress = (0, 0, 0, 0)
-        self.counters = None
-        self.sample_time = self.idle_since = None
+        self.counters: tuple[int, ...] | None = None
+        self.sample_time: float | None = None
+        self.idle_since: float | None = None
+        self.was_waiting = False
         self.carry = b""
         self.warned = False
         self.seen_activity = False
@@ -105,11 +107,13 @@ class BackupWatch:
         # Never bridge a telemetry outage, counter reset, or busy CPU.
         if self.counters and any(a > b for a, b in zip(counters[:2], self.counters[:2])):
             self.activity()
-        if (state not in (b"D", b"T", b"S") or self.sample_time is None
+        waiting = state in (b"D", b"T", b"S")
+        if (not waiting or not self.was_waiting or self.sample_time is None
                 or now - self.sample_time > _MAX_GAP or counters != self.counters):
             self.idle_since = None
         elif self.idle_since is None:
             self.idle_since = self.sample_time
+        self.was_waiting = waiting
         self.counters, self.sample_time = counters, now
         return b""
 

@@ -6,7 +6,7 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from typing import Any
 
-from sqlalchemy import inspect, text
+from sqlalchemy import bindparam, inspect, text
 
 from app.archive_mounts import archive_mount_is_active
 from app.config import DATA_DIR, DATABASE_URL, SECURITY_DATABASE_PATH
@@ -46,6 +46,14 @@ def _safe_json_ids(value: Any) -> list[int]:
     return sorted({int(item) for item in parsed if not isinstance(item, bool) and str(item).isdigit() and int(item) > 0})
 
 
+def _stale_runs(connection, statement, params):
+    # Age alone cannot distinguish orphaned rows from multi-day transfers.
+    from app.service import live_execution_ids
+
+    query = text(statement + " AND id NOT IN :live").bindparams(bindparam("live", expanding=True))
+    return connection.execute(query, {**params, "live": sorted(live_execution_ids())})
+
+
 def database_cleanup_preview() -> dict[str, Any]:
     now = _utcnow()
     stale_run_cutoff = _iso(now - timedelta(hours=24))
@@ -71,9 +79,10 @@ def database_cleanup_preview() -> dict[str, Any]:
     with engine.connect() as connection:
         tables = _table_names(connection)
         if "runs" in tables:
-            result["stale_active_runs"] = int(connection.execute(text(
-                "SELECT COUNT(*) FROM runs WHERE status IN ('queued','running') AND created_at < :cutoff"
-            ), {"cutoff": stale_run_cutoff}).scalar() or 0)
+            result["stale_active_runs"] = int(_stale_runs(connection,
+                "SELECT COUNT(*) FROM runs WHERE status IN ('queued','running') AND created_at < :cutoff",
+                {"cutoff": stale_run_cutoff},
+            ).scalar() or 0)
         if "manager_archive_mounts" in tables:
             rows = connection.execute(text("SELECT id,mount_path,updated_at,created_at FROM manager_archive_mounts")).mappings().all()
             stale = 0
@@ -202,10 +211,12 @@ def cleanup_manager_database(*, create_safety_copy: bool = True, vacuum: bool = 
     with engine.begin() as connection:
         tables = _table_names(connection)
         if "runs" in tables:
-            cursor = connection.execute(text(
+            cursor = _stale_runs(connection,
                 "UPDATE runs SET status='failed', finished_at=:now, error=CASE WHEN COALESCE(error,'')='' THEN :message ELSE error || '\\n' || :message END "
-                "WHERE status IN ('queued','running') AND created_at < :cutoff"
-            ), {"now": _iso(now), "cutoff": stale_run_cutoff, "message": "Durch Datenbankbereinigung als veralteter unterbrochener Lauf abgeschlossen."})
+                "WHERE status IN ('queued','running') AND created_at < :cutoff",
+                {"now": _iso(now), "cutoff": stale_run_cutoff,
+                   "message": "Durch Datenbankbereinigung als veralteter unterbrochener Lauf abgeschlossen."},
+            )
             counts["stale_runs_closed"] = int(cursor.rowcount or 0)
         if "manager_archive_mounts" in tables:
             rows = connection.execute(text("SELECT id,mount_path,updated_at,created_at FROM manager_archive_mounts")).mappings().all()
