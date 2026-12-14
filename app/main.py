@@ -43,6 +43,7 @@ from app.archive_mounts import (
 )
 from app.archive_metadata import annotate_archive_devices, infer_archive_device, sort_archives_newest_first
 from app.borg_compat import classify_borg_version, parse_borg_version, version_tuple
+from app.backup_watch import get_run_watch
 from app.borg_progress import get_run_item_activity, get_run_network_activity, get_run_progress, get_run_restore_progress
 from app.backup_eta import estimate_fixed_baseline_remaining, source_stats_limitations
 from app.manager_backup_progress import begin_task as begin_manager_backup_task, current_task as current_manager_backup_task, fail_task as fail_manager_backup_task, finish_task as finish_manager_backup_task, get_task as get_manager_backup_task, update_task as update_manager_backup_task
@@ -4172,6 +4173,7 @@ def run_json(
         "backup_deduplicated_size_bytes": row.backup_deduplicated_size_bytes,
         "backup_file_count": row.backup_file_count,
         "backup_progress": backup_progress,
+        "backup_watch": get_run_watch(row.id) if row.action == "backup" and active else None,
         "restore_progress": restore_progress,
         "restore_total_size_bytes": row.restore_total_size_bytes,
         "restore_processed_size_bytes": row.restore_processed_size_bytes,
