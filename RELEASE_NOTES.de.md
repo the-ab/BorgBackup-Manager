@@ -1,5 +1,9 @@
 # Release Notes
 
+## v1.4.9 — Archivinhalt im Hintergrund laden
+
+- „Inhalt durchsuchen“ lädt Archivverzeichnisse im Hintergrund. Die WebUI zeigt an, dass Borg noch liest, und ruft die Einträge über kurze Anfragen ab. Auch übergeordnete Ordner, die nur in den Pfaden der gesicherten Dateien vorkommen, lassen sich öffnen. Ausgewählte Dateien und Ordner können in die Wiederherstellung übernommen werden.
+
 ## v1.4.8 — Laufzeit und Stillstand
 
 Neue und bestehende Jobs haben beim Erstellen des Archivs standardmäßig keine feste Laufzeitgrenze. Unter **Laufzeit und Stillstand** warnt BBM nach 30 Minuten ohne Fortschritt. Nach insgesamt 60 Minuten kann BBM den Lauf kontrolliert beenden, wenn wiederholte Messungen einen stillstehenden Borg-Prozess bestätigen. Die Live-Ansicht zeigt die letzte Aktivität und den Überwachungsstatus. Fortschritt setzt die Frist zurück.

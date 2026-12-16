@@ -9,7 +9,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 from threading import Lock
 from collections import deque
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 
 from sqlalchemy import select
 from sqlalchemy.orm import Session, joinedload
@@ -972,7 +972,10 @@ async def _wait_for_repository_turn(run_id: int, repository_id: int | None) -> b
         await asyncio.sleep(0.25)
 
 
-async def execute_interactive(repository_id: int | None, command: Command) -> tuple[int, str, str]:
+async def execute_interactive(
+    repository_id: int | None, command: Command, *,
+    on_output_bytes: Callable[[str, bytes], Awaitable[bytes | None] | bytes | None] | None = None,
+) -> tuple[int, str, str]:
     """Execute an interactive command under repository and manager-cache limits."""
     if repository_id is not None and not command.allow_active_archive_mount:
         active_mount = _active_manager_archive_mount(repository_id)
@@ -996,6 +999,8 @@ async def execute_interactive(repository_id: int | None, command: Command) -> tu
             await asyncio.to_thread(
                 _cleanup_external_manager_cache_locks, command.manager_cache_repository_id
             )
+        if on_output_bytes is not None:
+            return await execute(command, on_output_bytes=on_output_bytes, capture_limit_bytes=32 * 1024)
         return await execute(command)
     finally:
         if manager_lock and manager_acquired:
