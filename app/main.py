@@ -34,6 +34,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import joinedload
 from sqlalchemy.exc import IntegrityError
 
+from app.archive_browser import ArchiveDirectory, archive_browse_status, start_archive_browse, stop_archive_browses
 from app.archive_cache import invalidate_archive_cache, load_archive_cache
 from app.access_logging import configure_access_logging, write_access_event
 from app.archive_mounts import (
@@ -56,6 +57,7 @@ from app.borg_warnings import (
 from app.borg_stats import parse_archive_listing, parse_borg_info
 from app.config import (
     BACKUP_DIR,
+    COMMAND_TIMEOUT,
     BACKUP_MAX_FILE_BYTES,
     BACKUP_CACHE_MAX_FILE_BYTES,
     DATA_DIR,
@@ -111,6 +113,7 @@ from app.log_filter import extract_error_output
 from app.models import BackupSchedule, Host, HostRepositoryAccess, Job, JobIdReservation, ManagerArchiveMount, NotificationDelivery, Repository, Run
 from app.sqlite_maintenance import run_pending_manager_vacuum
 from app.runner import (
+    archive_browser_arguments,
     archive_export_command,
     archive_info_command,
     execute,
@@ -1135,6 +1138,7 @@ async def lifespan(_: FastAPI):
             await health_watch_task
         except asyncio.CancelledError:
             pass
+        await stop_archive_browses()
         scheduler.shutdown(wait=False)
         loop.set_exception_handler(previous_exception_handler)
 
@@ -3312,30 +3316,58 @@ async def repository_archive_info(repository_id: int, archive: str) -> dict:
     return {"archive": details[0], "repository_statistics": normalized.get("repository", {})}
 
 
-@app.get("/api/repositories/{repository_id}/archives/{archive}/browse", dependencies=admin_protected)
-async def browse_repository_archive(repository_id: int, archive: str, path: str = "") -> dict:
+def _prepare_repository_browse(repository_id: int, archive: str, path: str):
     with SessionLocal() as db:
-        repository = load_repository_with_access(db, repository_id)
-        command = repository_browse_archive_command(repository, archive, path)
-        access_mode = "manager-local"
-    code, output, error = await execute_interactive(repository_id, command)
+        return repository_browse_archive_command(load_repository_with_access(db, repository_id), archive, path)
+
+
+async def _list_archive_directory(repository_id: int, command, path: str) -> list[dict]:
+    directory = ArchiveDirectory(path.strip("/"))
+    code, output, error = await execute_interactive(repository_id, command, on_output_bytes=directory.feed)
     if code not in {0, 1}:
         raise borg_operation_error(output, error, code)
     try:
-        entries = parse_archive_browser_listing(output, path)
+        # The streamed executor discards stdout. Retain compatibility with
+        # alternate executors that return the listing directly.
+        if output:
+            return parse_archive_browser_listing(output, path)
+        return directory.finish()
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+
+
+@app.get("/api/repositories/{repository_id}/archives/{archive}/browse", dependencies=admin_protected)
+async def browse_repository_archive(repository_id: int, archive: str, path: str = "") -> dict:
+    try:
+        async with asyncio.timeout(COMMAND_TIMEOUT):
+            command = await asyncio.to_thread(_prepare_repository_browse, repository_id, archive, path)
+            entries = await _list_archive_directory(repository_id, command, path)
+    except TimeoutError as exc:
+        raise HTTPException(408, "Zeitlimit für die Archivabfrage erreicht. Bitte prüfe die Repository-Verbindung.") from exc
     current = path.strip("/")
-    parent = "/".join(current.split("/")[:-1]) if current else None
     return {
         "repository_id": repository_id,
         "archive": archive,
         "path": current,
-        "parent": parent,
-        "access_mode": access_mode,
+        "parent": "/".join(current.split("/")[:-1]) if current else None,
+        "access_mode": "manager-local",
         "entries": entries,
     }
 
+
+@app.post("/api/repositories/{repository_id}/archives/{archive}/browse", dependencies=admin_protected, status_code=202)
+async def queue_archive_directory(repository_id: int, archive: str, path: str = "") -> dict:
+    archive_browser_arguments(archive, path)  # Reject invalid archive names and paths before queueing.
+
+    async def load():
+        return await browse_repository_archive(repository_id, archive, path)
+
+    return {"task_id": start_archive_browse((repository_id, archive, path), load)}
+
+
+@app.get("/api/repositories/{repository_id}/archive-browse/{task_id}", dependencies=admin_protected)
+async def poll_archive_directory(repository_id: int, task_id: str) -> dict:
+    return archive_browse_status(repository_id, task_id)
 
 @app.post("/api/repositories/{repository_id}/archive-delete", status_code=202, dependencies=admin_protected)
 async def delete_repository_archives(repository_id: int, data: ArchiveBulkDeleteIn) -> dict:
@@ -3545,60 +3577,9 @@ async def diff_archives(job_id: int, data: ArchiveDiffIn) -> dict:
 
 
 def parse_archive_browser_listing(output: str, current: str = "") -> list[dict]:
-    prefix = current.strip("/")
-    prefix_with_slash = f"{prefix}/" if prefix else ""
-    type_names = {"d": "directory", "f": "file", "l": "symlink"}
-    entries: list[dict] = []
-    for line in output.splitlines():
-        if not line.strip():
-            continue
-        try:
-            item = json.loads(line)
-        except json.JSONDecodeError as exc:
-            raise ValueError("Borg returned an invalid archive content list") from exc
-        path = str(item.get("path") or "").strip("/")
-        if not path or (prefix_with_slash and not path.startswith(prefix_with_slash)):
-            continue
-        name = path[len(prefix_with_slash):] if prefix_with_slash else path
-        if not name or "/" in name:
-            continue
-        raw_type = str(item.get("type") or "").strip().lower()
-        if raw_type in {"directory", "dir"}:
-            entry_type = "directory"
-        elif raw_type in {"symlink", "link"}:
-            entry_type = "symlink"
-        elif raw_type in {"file", "regular"}:
-            entry_type = "file"
-        else:
-            mode = str(item.get("mode") or "")
-            marker = raw_type[:1] or mode[:1]
-            entry_type = type_names.get(marker, "other")
-        size = item.get("size")
-        try:
-            normalized_size = max(0, int(size or 0))
-        except (TypeError, ValueError):
-            normalized_size = 0
-        mode = str(item.get("mode") or "").strip() or None
-        user = item.get("user")
-        group = item.get("group")
-        uid = item.get("uid")
-        gid = item.get("gid")
-        entries.append({
-            "name": name,
-            "path": path,
-            "type": entry_type,
-            "size": normalized_size,
-            "mtime": item.get("mtime") or item.get("isomtime"),
-            "target": item.get("source") or item.get("linktarget") or None,
-            "mode": mode,
-            "user": str(user) if user is not None and user != "" else None,
-            "group": str(group) if group is not None and group != "" else None,
-            "uid": uid,
-            "gid": gid,
-        })
-    entries.sort(key=lambda item: (item["type"] != "directory", item["name"].casefold()))
-    return entries
-
+    directory = ArchiveDirectory(current.strip("/"))
+    directory.feed("stdout", output.encode())
+    return directory.finish()
 
 @app.get("/api/jobs/{job_id}/archives/{archive}/browse", dependencies=admin_protected)
 async def browse_archive(job_id: int, archive: str, path: str = "") -> dict:
@@ -3607,13 +3588,7 @@ async def browse_archive(job_id: int, archive: str, path: str = "") -> dict:
         command = browse_archive_command(job, archive, path)
         repository_id = job.repository_id
         access_mode = "manager-local"
-    code, output, error = await execute_interactive(repository_id, command)
-    if code not in {0, 1}:
-        raise borg_operation_error(output, error, code)
-    try:
-        entries = parse_archive_browser_listing(output, path)
-    except ValueError as exc:
-        raise HTTPException(400, str(exc)) from exc
+    entries = await _list_archive_directory(repository_id, command, path)
     current = path.strip("/")
     parent = "/".join(current.split("/")[:-1]) if current else None
     return {

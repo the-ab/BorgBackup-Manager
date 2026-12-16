@@ -798,7 +798,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.4.8`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.4.9`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -4425,10 +4425,13 @@ async function deleteSelectedArchives() {
   return deleteArchives(repositoryId, [...state.archiveSelection]);
 }
 
+let archiveBrowseRequest = null;
+
 function openArchiveBrowser(repositoryId, archive, jobId = 0) {
   state.activeBrowser = {repository_id: repositoryId, job_id: jobId || null, archive};
   state.browserPath = '';
   state.browserSelection = new Set();
+  renderBrowserSelection();
   $('#archive-browser-panel').classList.remove('hidden');
   $('#archive-browser-error').classList.add('hidden');
   $('#archive-browser-error').textContent = '';
@@ -4440,12 +4443,27 @@ function openArchiveBrowser(repositoryId, archive, jobId = 0) {
 
 async function browseArchive(path) {
   if (!state.activeBrowser) return;
-  $('#archive-browser-list').innerHTML = '<div class="empty">Archivinhalt wird gelesen …</div>';
+  archiveBrowseRequest?.abort();
+  const controller = new AbortController();
+  archiveBrowseRequest = controller;
+  const {signal} = controller;
+  $('#archive-browser-list').innerHTML = '<div class="empty" role="status">Archivinhalt wird im Hintergrund gelesen …</div>';
   $('#archive-browser-error').classList.add('hidden');
   $('#archive-browser-error').textContent = '';
   try {
     const {repository_id: repositoryId, archive} = state.activeBrowser;
-    const result = await api(`/repositories/${repositoryId}/archives/${encodeURIComponent(archive)}/browse?path=${encodeURIComponent(path || '')}`);
+    const {task_id: taskId} = await api(
+      `/repositories/${repositoryId}/archives/${encodeURIComponent(archive)}/browse?path=${encodeURIComponent(path || '')}`,
+      {method: 'POST', signal},
+    );
+    let response;
+    do {
+      await new Promise((resolve) => setTimeout(resolve, 1000));
+      if (signal.aborted) return;
+      response = await api(`/repositories/${repositoryId}/archive-browse/${encodeURIComponent(taskId)}`, {signal});
+    } while (response.status === 'pending');
+    if (signal.aborted) return;
+    const {result} = response;
     state.browserPath = result.path || '';
     const mode = 'direkt im Manager-Container';
     $('#archive-browser-meta').textContent = `${archive} · ${mode} · kein FUSE erforderlich`;
@@ -4483,6 +4501,7 @@ async function browseArchive(path) {
     });
     renderBrowserSelection();
   } catch (error) {
+    if (signal.aborted) return;
     $('#archive-browser-error').textContent = error.message;
     $('#archive-browser-error').classList.remove('hidden');
     $('#archive-browser-list').innerHTML = '<div class="empty error">Archivinhalt konnte nicht gelesen werden. Die Fehlermeldung bleibt oberhalb sichtbar.</div>';
@@ -4491,6 +4510,8 @@ async function browseArchive(path) {
 
 
 function closeArchiveBrowser() {
+  archiveBrowseRequest?.abort();
+  archiveBrowseRequest = null;
   state.activeBrowser = null;
   state.browserPath = '';
   state.browserSelection = new Set();
@@ -4499,6 +4520,7 @@ function closeArchiveBrowser() {
 
 function renderBrowserSelection() {
   const paths = [...state.browserSelection].sort();
+  $('#use-browser-selection').disabled = !state.activeBrowser?.job_id || !paths.length;
   $('#browser-selection').innerHTML = paths.length ? paths.map((path) => `<code>${esc(path)}</code>`).join(' ') : 'Noch nichts ausgewählt.';
 }
 
@@ -4769,11 +4791,12 @@ $('#browser-up').onclick = () => browseArchive($('#browser-up').dataset.parent |
 $('#close-archive-browser').onclick = closeArchiveBrowser;
 $('#export-browser-selection').onclick = exportBrowserSelection;
 $('#use-browser-selection').onclick = () => {
-  if (!state.activeBrowser) return;
+  if (!state.activeBrowser?.job_id || !state.browserSelection.size) return;
   const job = state.jobs.find((item) => item.id === state.activeBrowser.job_id);
   const prefixes = job?.archive_prefixes?.length ? job.archive_prefixes : (job ? [job.archive_prefix] : []);
   const legacy = !job || !prefixes.some((prefix) => state.activeBrowser.archive.startsWith(prefix));
-  prepareRestore(state.activeBrowser.job_id, state.activeBrowser.archive, legacy, [...state.browserSelection]);
+  const checkpoint = state.archiveData?.archives?.find((archive) => archive.name === state.activeBrowser.archive)?.checkpoint;
+  prepareRestore(state.activeBrowser.job_id, state.activeBrowser.archive, legacy, [...state.browserSelection], checkpoint);
 };
 $('#restore-form').elements.job_id.onchange = () => syncRestoreArchives(true);
 $('#restore-form').elements.allow_legacy_archive.onchange = () => syncRestoreArchives(true);
@@ -5014,6 +5037,7 @@ applyTheme(document.documentElement.dataset.theme || 'light', false);
 window.BBMI18n?.setLanguage?.(currentLanguage(), false);
 
 async function logout(callServer = true) {
+  closeArchiveBrowser();
   stopViewRefresh();
   refreshInitialized = false;
   refreshFailures = 0;

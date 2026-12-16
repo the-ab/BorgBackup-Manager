@@ -2092,22 +2092,22 @@ exit "$bbm_rc"
 
 
 def browse_archive_command(job: Job, archive: str, relative_path: str = "") -> Command:
+    return _repository_operation(job, archive_browser_arguments(archive, relative_path))
+
+def archive_browser_arguments(archive: str, relative_path: str) -> list[str]:
     archive = validate_archive_name(archive)
     relative = PurePosixPath(relative_path or ".")
     if relative_path.startswith("/") or ".." in relative.parts or any(c in relative_path for c in "\x00\r\n"):
         raise ValueError("Invalid archive browser path")
     current = relative_path.strip("/")
-    prefix = re.escape(current + "/" if current else "")
-    direct_children = f"re:^{prefix}[^/]+$"
     parts = [
         *_borg_base("list"),
         "--json-lines",
         "--format", "{path}{type}{size}{mtime}{source}{mode}{user}{group}{uid}{gid}",
-        "--pattern", f"+ {direct_children}",
-        "--pattern", "- re:.*",
-        f"::{archive}",
     ]
-    return _repository_operation(job, parts)
+    if current:
+        parts.extend(["--pattern", f"+ re:^{re.escape(current)}/", "--pattern", "- re:.*"])
+    return [*parts, f"::{archive}"]
 
 
 def repository_init_command(repository: Repository) -> Command:
@@ -2185,22 +2185,7 @@ def repository_archive_info_command(repository: Repository, archive: str) -> Com
 
 
 def repository_browse_archive_command(repository: Repository, archive: str, relative_path: str = "") -> Command:
-    archive = validate_archive_name(archive)
-    relative = PurePosixPath(relative_path or ".")
-    if relative_path.startswith("/") or ".." in relative.parts or any(c in relative_path for c in "\x00\r\n"):
-        raise ValueError("Invalid archive browser path")
-    current = relative_path.strip("/")
-    prefix = re.escape(current + "/" if current else "")
-    direct_children = f"re:^{prefix}[^/]+$"
-    parts = [
-        *_borg_base("list"),
-        "--json-lines",
-        "--format", "{path}{type}{size}{mtime}{source}{mode}{user}{group}{uid}{gid}",
-        "--pattern", f"+ {direct_children}",
-        "--pattern", "- re:.*",
-        f"::{archive}",
-    ]
-    return repository_access_command(repository, parts)
+    return repository_access_command(repository, archive_browser_arguments(archive, relative_path))
 
 
 def manager_archive_mount_command(repository: Repository, archive: str, mount_path: str) -> Command:

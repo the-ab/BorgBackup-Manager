@@ -485,7 +485,7 @@ def test_archive_browser_uses_borg_list_without_fuse(job, monkeypatch):
     assert command.argv[0] == "runuser"
     assert "--json-lines" in command.argv
     assert "--pattern" in command.argv
-    assert "+ re:^home/user/[^/]+$" in command.argv
+    assert "+ re:^home/user/" in command.argv
     assert f"::{archive}" in command.argv
     assert "mount" not in joined
     assert "fuse" not in joined.lower()

@@ -1316,7 +1316,7 @@ def test_external_repository_browser_works_without_job(monkeypatch):
 
     suffix = uuid4().hex[:8]
 
-    async def external_command(repository_id, command):
+    async def external_command(repository_id, command, **kwargs):
         if " info " in f" {command.preview} ":
             return 0, json.dumps({"repository": {"id": "external-browser"}}), ""
         return 0, json.dumps({"path": "home", "type": "directory", "size": 0, "mtime": "2026-07-16T12:00:00"}) + "\n", ""

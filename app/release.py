@@ -1,3 +1,3 @@
 """Static release metadata shipped with BorgBackup Manager."""
 
-APP_RELEASE_DATE = "2026-12-14"
+APP_RELEASE_DATE = "2026-12-16"

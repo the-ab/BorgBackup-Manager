@@ -1,5 +1,9 @@
 # Release Notes
 
+## v1.4.9 — Load archive directories in the background
+
+- Browse Contents reads archive directories in the background. The Web UI shows when Borg is still reading and retrieves the entries using short requests. Folders implied by archived paths can also be opened. Selected files and folders can be passed to restore.
+
 ## v1.4.8 — Runtime and stalls
 
 New and existing jobs have no default time limit for archive creation. Under **Runtime and stalls**, BBM warns after 30 minutes without progress. After a total of 60 minutes it can request a controlled stop if repeated measurements confirm a stalled Borg process. The live view shows the last activity and monitoring status. Progress resets the timer.
