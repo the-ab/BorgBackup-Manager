@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.5.1 — Archivauswahl bei der Wiederherstellung
+
+- „Auswahl wiederherstellen“ übernimmt das gewählte Archiv und die markierten Pfade. Verspätete Antworten zu einem früheren Job oder einer früheren Auswahl können den Archivnamen nicht mehr ersetzen.
+- Fehlt das gewünschte Archiv in der Liste, zeigt BBM den Namen als nicht verfügbar an. Wähle dann das Archiv ausdrücklich aus oder prüfe die Filter.
+
 ## v1.5.0 — Restore-Netzweg und vorhandene Dateien
 
 - Bei der Wiederherstellung kannst du vorhandene Dateien überspringen oder das Überschreiben gezielt bestätigen. Alternative Zielordner müssen standardmäßig weiterhin leer sein. Beim Überspringen meldet BBM abweichende Dateigrößen und zählt nur die noch benötigten Archivobjekte für den Fortschritt.

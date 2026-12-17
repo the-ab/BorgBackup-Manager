@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.5.1 — Archive selection during restore
+
+- “Restore selection” keeps the chosen archive and paths. Late responses for a previous job or selection can no longer replace the archive name.
+- If the requested archive is missing from the list, BBM marks it as unavailable. Check the filters or explicitly choose another archive.
+
 ## v1.5.0 — Restore SSH routing and existing files
 
 - Skip existing files or explicitly confirm overwriting them during restore. The default still requires an empty alternative destination. When skipping files, BBM warns about size differences and counts only the remaining archive items for progress.
