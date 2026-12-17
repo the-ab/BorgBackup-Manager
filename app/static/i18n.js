@@ -453,6 +453,8 @@
       "Wiederherstellungsziel": "Restore target",
       "Am ursprünglichen Speicherort": "At original location",
       "In alternatives Zielverzeichnis": "To alternative target directory",
+      "Gerät des Backup-Jobs": "Backup job device",
+      "Wähle ein bereits eingerichtetes Gerät. Der Zielpfad gilt auf diesem Gerät.": "Select an existing device. The destination path applies on that device.",
       "Zielverzeichnis auf dem Gerät": "Target directory on device",
       "Anordnung im Ziel": "Layout at target",
       "Ausgewählte Datei/Ordner direkt im Ziel ablegen": "Place selected file/directory directly in target",

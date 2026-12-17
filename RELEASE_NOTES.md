@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.4.10 — Choose a restore target device
+
+- **Target device** lists existing enabled devices with a trusted SSH host key. The existing backup job supplies the archive and repository. The target device needs no backup job of its own.
+- For managed repositories, BBM grants temporary repository access for the restore run. The run log identifies the target device.
+
 ## v1.4.9 — Load archive directories in the background
 
 - Browse Contents reads archive directories in the background. The Web UI shows when Borg is still reading and retrieves the entries using short requests. Folders implied by archived paths can also be opened. Selected files and folders can be passed to restore.

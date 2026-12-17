@@ -158,6 +158,10 @@ chmod 750 /run/bbm-secrets
 chown -R borg:borg /run/bbm-secrets/tls /run/bbm-secrets/repository-keys
 find /run/bbm-secrets/tls /run/bbm-secrets/repository-keys -type d -exec chmod 700 {} +
 find /run/bbm-secrets/tls /run/bbm-secrets/repository-keys -type f -exec chmod 600 {} +
+# Restore keys are ephemeral. Discard any leases left by an interrupted API.
+install -d -o borg -g borg -m 700 /run/bbm-secrets/restore-ssh
+install -o borg -g borg -m 600 /dev/null /run/bbm-secrets/restore-ssh/authorized_keys
+
 chown root:borg /run/bbm-secrets/repository-ssh
 chmod 750 /run/bbm-secrets/repository-ssh
 chown root:root /run/bbm-secrets/repository-ssh/ssh_host_ed25519_key

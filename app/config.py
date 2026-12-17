@@ -36,6 +36,7 @@ REPOSITORY_SSH_PORT = int(os.getenv("BBM_REPOSITORY_SSH_PORT", "2222"))
 REPOSITORY_AUTHORIZED_KEYS_PATH = Path(
     os.getenv("BBM_REPOSITORY_AUTHORIZED_KEYS_PATH", str(DATA_DIR / "repository-ssh" / "authorized_keys"))
 )
+RESTORE_AUTHORIZED_KEYS_PATH = RUNTIME_SECRET_DIR / "restore-ssh" / "authorized_keys"
 REPOSITORY_HOST_KEY_PUBLIC_PATH = Path(
     os.getenv(
         "BBM_REPOSITORY_HOST_KEY_PUBLIC_PATH",

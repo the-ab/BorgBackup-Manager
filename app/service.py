@@ -4,8 +4,11 @@ import asyncio
 import json
 import os
 import re
+import shlex
+import tempfile
 import time
-from datetime import datetime, timezone
+from contextlib import contextmanager
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from threading import Lock
 from collections import deque
@@ -27,7 +30,9 @@ from app.borg_progress import (
 from app.backup_stats import parse_backup_statistics, parse_source_scan_statistics
 from app.borg_warnings import BorgWarningCollector, unresolved_warning_summary
 from app.config import (
+    COMMAND_TIMEOUT,
     REPOSITORY_AUTHORIZED_KEYS_PATH,
+    RESTORE_AUTHORIZED_KEYS_PATH,
     REPOSITORY_HOST_KEY_PUBLIC_PATH,
     REPOSITORY_PUBLIC_HOST,
     REPOSITORY_ROOT,
@@ -81,7 +86,7 @@ from app.runner import (
 )
 from app.external_repository import (
     external_filesystem_parallel_identity, generate_ed25519_keypair,
-    storage_probe_target_from_location,
+    repository_location_uses_ssh, storage_probe_target_from_location,
 )
 from app.vault import get_system_secret, set_repository_secret, set_system_secret
 from app.log_filter import extract_error_output, strip_borg_item_lines
@@ -178,6 +183,9 @@ class _BackupSqlitePreviewFilter:
         return final.decode("utf-8", errors="replace")
 
 _key_file_lock = Lock()
+_restore_key_lock = Lock()
+_restore_keys: dict[int, str] = {}
+_active_restore_targets: dict[int, int] = {}
 _repository_init_lock = Lock()
 _initializing_repositories: set[int] = set()
 _active_run_lock = Lock()
@@ -429,6 +437,73 @@ def repository_access_ready(host_id: int, repository_id: int) -> bool:
             )
         )
         return row is not None
+
+
+def restore_target_in_use(host_id: int) -> bool:
+    with _active_run_lock:
+        return host_id in _active_restore_targets.values()
+
+
+def _restore_target_connection(command: Command, repository_id: int | None) -> Path | None:
+    target = command.restore_target
+    if target is None:
+        return None
+    with SessionLocal() as db:
+        host = db.get(Host, target.id)
+        connection_fields = ("address", "port", "username", "host_key")
+        if not host or not host.enabled or any(
+            getattr(host, field) != getattr(target, field) for field in connection_fields
+        ):
+            raise ValueError("Das Zielgerät ist deaktiviert oder seine SSH-Verbindung wurde geändert.")
+        if not command.restore_repository_public_key:
+            return None
+        repository = db.get(Repository, repository_id)
+        if (not repository or not repository.enabled or not repository.initialized
+                or repository.storage_path != command.restore_repository_path):
+            raise ValueError("Das Repository für die Wiederherstellung wurde geändert.")
+    root = REPOSITORY_ROOT.resolve()
+    mounted = {item.path for item in kernel_mounts() if item.filesystem in {"nfs", "nfs4"}}
+    path = _access_repository_path(Path(command.restore_repository_path), root, mounted)
+    if root not in path.parents or any(c in str(path) for c in "\x00\r\n"):
+        raise ValueError("Der Repository-Pfad für die Wiederherstellung ist ungültig.")
+    return path
+
+
+def _write_restore_keys() -> None:
+    path = RESTORE_AUTHORIZED_KEYS_PATH
+    path.parent.mkdir(parents=True, mode=0o700, exist_ok=True)
+    with tempfile.NamedTemporaryFile(mode="w", encoding="utf-8", dir=path.parent, delete=False) as output:
+        temporary = Path(output.name)
+        try:
+            output.writelines(line + "\n" for line in _restore_keys.values())
+            output.close()
+            temporary.replace(path)
+        finally:
+            temporary.unlink(missing_ok=True)
+
+
+@contextmanager
+def _restore_key_lease(run_id: int, path: Path | None, key: str | None):
+    if path is None or key is None:
+        yield
+        return
+    key = _normalize_public_key(key, f"bbm-restore-{run_id}")
+    expiry = (datetime.now(timezone.utc) + timedelta(seconds=COMMAND_TIMEOUT + 120)).strftime("%Y%m%d%H%M%SZ")
+    forced_command = shlex.join(["/usr/local/bin/bbm-borg-serve", "--repository", str(path), "--append-only"])
+    forced_command = forced_command.replace("\\", "\\\\").replace('"', '\\"')
+    with _restore_key_lock:
+        _restore_keys[run_id] = f'restrict,expiry-time="{expiry}",command="{forced_command}" {key}'
+        try:
+            _write_restore_keys()
+        except OSError:
+            _restore_keys.pop(run_id, None)
+            raise
+    try:
+        yield
+    finally:
+        with _restore_key_lock:
+            _restore_keys.pop(run_id, None)
+            _write_restore_keys()
 
 
 def _repository_execution_key(repository: Repository | None, repository_id: int | None = None) -> str:
@@ -1565,16 +1640,21 @@ async def _execute_run_inner(
             watch_task = asyncio.create_task(
                 watch.monitor(run_id, storage_abort_event, storage_abort_state, log_writer)
             )
-        code, output, error = await execute(
-            command,
-            on_output=append_output,
-            on_output_bytes=append_output_bytes,
-            capture_limit_bytes=32 * 1024,
-            abort_event=storage_abort_event,
-            abort_reason=lambda: storage_abort_state.get(
-                "reason", "Backup durch Repository-Speicherprüfung beendet"
-            ),
-        )
+        restore_path = None
+        if command.restore_target is not None:
+            restore_path = await asyncio.to_thread(_restore_target_connection, command, repository_id)
+            log_writer.append(f"ZIELGERÄT: {command.restore_target.name}\n")
+        with _restore_key_lease(run_id, restore_path, command.restore_repository_public_key):
+            code, output, error = await execute(
+                command,
+                on_output=append_output,
+                on_output_bytes=append_output_bytes,
+                capture_limit_bytes=32 * 1024,
+                abort_event=storage_abort_event,
+                abort_reason=lambda: storage_abort_state.get(
+                    "reason", "Backup durch Repository-Speicherprüfung beendet"
+                ),
+            )
         if watch_task is not None:
             watch_task.cancel()
             await asyncio.gather(watch_task, return_exceptions=True)
@@ -1771,7 +1851,8 @@ async def _execute_run_inner(
                 run.borg_version = version
             if version and run.job_id:
                 job = db.get(Job, run.job_id)
-                host = db.get(Host, job.host_id) if job else None
+                host_id = command.restore_target.id if command.restore_target else (job.host_id if job else None)
+                host = db.get(Host, host_id) if host_id is not None else None
                 if host:
                     compatibility = classify_borg_version(version)
                     host.borg_version = version
@@ -2526,8 +2607,20 @@ async def queue_job_action(
             select(Run).where(Run.job_id == job_id, Run.status.in_(["queued", "running"])).limit(1)
         ):
             raise ValueError("A run for this job is already queued or running")
+        restore_target = None
+        if action == "restore" and restore:
+            target_host_id = restore.get("target_host_id")
+            if target_host_id is not None and target_host_id != job.host_id:
+                restore_target = db.get(Host, target_host_id)
+                if restore_target is None:
+                    raise LookupError("Zielgerät nicht gefunden.")
+                if not restore_target.enabled or not restore_target.host_key:
+                    raise ValueError("Das Zielgerät muss aktiviert sein und einen bestätigten SSH-Hostschlüssel haben.")
+                if not job.repository.storage_path and not repository_location_uses_ssh(job.repository.location):
+                    raise ValueError("Für dieses Repository muss das Zielgerät das Repository über SSH erreichen können.")
         if job.repository.storage_path:
-            if action in {"backup", "restore", "probe", "confirm-location"} and not repository_access_ready(job.host_id, job.repository_id):
+            if (restore_target is None and action in {"backup", "restore", "probe", "confirm-location"}
+                    and not repository_access_ready(job.host_id, job.repository_id)):
                 raise ValueError("Repository access for this backup job is not configured; set it up in the Backup Jobs view")
             if guard:
                 enabled, threshold, _ = effective_storage_guard(job.repository, load_settings())
@@ -2554,6 +2647,12 @@ async def queue_job_action(
         elif action in {"list", "list-all", "info", "check", "verify", "compact", "version", "probe", "confirm-location"}:
             command = repository_command(job, action)
         elif action == "restore" and restore:
+            repository_credentials = None
+            restore_public_key = None
+            if restore_target is not None and job.repository.storage_path:
+                known_hosts = _repository_known_hosts_line()
+                private_key, restore_public_key = generate_ed25519_keypair("bbm-restore")
+                repository_credentials = (private_key, known_hosts)
             command = restore_command(
                 job,
                 restore["archive"],
@@ -2564,7 +2663,14 @@ async def queue_job_action(
                 restore.get("restore_mode", "target"),
                 restore.get("target_layout", "archive-paths"),
                 restore.get("overwrite_existing", False),
+                target_host=restore_target,
+                repository_ssh_credentials=repository_credentials,
             )
+            if restore_target is not None:
+                command.restore_target = restore_target
+                command.restore_repository_public_key = restore_public_key
+                command.restore_repository_path = job.repository.storage_path
+                run_label = f"{job.name[:48]} → {restore_target.name}"
         elif action == "delete-archive" and restore:
             command = delete_archives_command(
                 job.repository,
@@ -2610,6 +2716,14 @@ async def queue_job_action(
     task = asyncio.create_task(execute_run(run_id, command, refresh_size_after=refresh_size_after))
     with _active_run_lock:
         _active_run_tasks[run_id] = task
+        if restore_target is not None:
+            _active_restore_targets[run_id] = restore_target.id
+    if restore_target is not None:
+        def release_restore_target(_task: asyncio.Task) -> None:
+            with _active_run_lock:
+                _active_restore_targets.pop(run_id, None)
+
+        task.add_done_callback(release_restore_target)
     return run_id
 
 

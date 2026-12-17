@@ -232,6 +232,7 @@ from app.service import (
     refresh_external_repository_storage,
     reset_managed_repository_state,
     retry_run,
+    restore_target_in_use,
     revoke_host_repository_access,
     scheduled_schedule,
     sync_repository_access_assignments,
@@ -2208,7 +2209,7 @@ def _apply_host_enabled_state(db, row: Host, enabled: bool) -> int:
                 Job.host_id == row.id, Run.status.in_(["queued", "running"])
             )
         ) or 0
-        if active:
+        if active or restore_target_in_use(row.id):
             raise HTTPException(409, "Gerät kann während laufender oder wartender Ausführungen nicht deaktiviert werden")
         for job in db.scalars(select(Job).where(Job.host_id == row.id, Job.enabled.is_(True))):
             job.enabled = False
@@ -2227,6 +2228,8 @@ def update_host(row_id: int, data: HostIn):
             getattr(row, key) != getattr(data, key)
             for key in ("address", "port", "username")
         )
+        if (connection_changed or row.host_key != data.host_key) and restore_target_in_use(row_id):
+            raise HTTPException(409, "Die SSH-Verbindung eines aktiven Restore-Zielgeräts kann nicht geändert werden.")
         enabled_changed = row.enabled != data.enabled
         for key, value in data.model_dump(exclude={"enabled"}).items():
             setattr(row, key, value)
@@ -2274,6 +2277,8 @@ def delete_host(row_id: int):
         row = db.get(Host, row_id)
         if not row:
             raise HTTPException(404, "Host not found")
+        if restore_target_in_use(row_id):
+            raise HTTPException(409, "Das Gerät ist Ziel einer wartenden oder laufenden Wiederherstellung.")
         if db.scalar(select(func.count()).select_from(Job).where(Job.host_id == row_id)):
             raise HTTPException(409, "Host is still used by jobs")
         db.execute(delete(HostRepositoryAccess).where(HostRepositoryAccess.host_id == row_id))
@@ -3213,7 +3218,7 @@ async def confirm_repository_location(job_id: int):
 @app.post("/api/jobs/{job_id}/restore", status_code=202, dependencies=admin_protected)
 async def restore(job_id: int, data: RestoreIn):
     with SessionLocal() as db:
-        job = load_job_with_connections(db, job_id)
+        job = load_job_with_connections(db, job_id, require_client_access=data.target_host_id is None)
     if not await archive_exists(job, data.archive):
         raise HTTPException(404, "Archive not found in this repository")
     try:
@@ -4128,7 +4133,7 @@ def run_json(
         "id": row.id, "job_id": row.job_id, "retention_protected": bool(retention_protected),
         "job_name": (
             row.job_name_snapshot
-            if row.action == "diff-archives" and row.job_name_snapshot
+            if row.action in {"diff-archives", "restore"} and row.job_name_snapshot
             else (row.job.name if row.job else row.job_name_snapshot)
         ),
         "action": row.action, "status": row.status,
