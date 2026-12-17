@@ -2,7 +2,7 @@ const state = {
   currentUser: null, users: [], securityStatus: null,
   hosts: [], hostSshActions: [], repos: [], jobs: [], schedules: [], runs: [], managerMounts: [], archiveMountCapability: null, system: {}, settings: null, backups: [], borgCacheStatus: null, clientBorgCacheStatus: null, runStorage: null, notifications: null, notificationDeliveries: [],
   liveRunId: null, liveLogOffset: 0, liveLogSession: 0, liveLogRequestPending: false, liveTimer: null, refreshTimer: null,
-  archiveData: null, archiveRequestId: 0, archiveSelection: new Set(), activeBrowser: null, browserPath: '', browserSelection: new Set(),
+  archiveData: null, archiveRequestId: 0, restoreArchiveRequest: null, archiveSelection: new Set(), activeBrowser: null, browserPath: '', browserSelection: new Set(),
   openJobActions: new Set(), backgroundRefresh: false,
   runFilter: 'all', runSearch: '', jobSearch: '', jobStatus: 'all', hostSearch: '', repositorySearch: '',
   runSelection: new Set(), runDeletePending: false,
@@ -743,7 +743,7 @@ function syncSystemWorkspaceNavigation(view = hashView()) {
   });
 }
 
-function goToView(view, updateHash = true) {
+function goToView(view, updateHash = true, preferredArchive = '') {
   if (!validView(view)) view = 'dashboard';
   if (view === 'runs' && updateHash) setRunFilter('all');
   const systemView = isSystemView(view);
@@ -762,7 +762,7 @@ function goToView(view, updateHash = true) {
   if (view === 'releases') loadReleaseNotes();
   if (view === 'help') loadHelpLanguage(currentLanguage());
   if (view === 'profile') loadProfilePage().catch((error) => toast(error.message, true));
-  if (view === 'restore' && $('#restore-form').elements.job_id.value) syncRestoreArchives(false);
+  if (view === 'restore') syncRestoreArchives(Boolean(preferredArchive), preferredArchive);
   if (view === 'runs') {
     syncRunFilterControls();
     if (updateHash && state.settings) loadRunsOnly();
@@ -1720,7 +1720,13 @@ function fillSelects(skipView = null) {
     replaceOptions($('#schedule-form select[name=target_repository_id]'), repos);
     replaceOptions($('#schedule-form select[name=target_job_ids]'), jobs);
   }
-  if (skipView !== 'restore' && !dirtyViews.has('restore')) $$('select[name=job_id]').forEach((select) => replaceOptions(select, jobs));
+  if (skipView !== 'restore' && !dirtyViews.has('restore')) {
+    const job = $('#restore-form').elements.job_id;
+    const previous = job.value;
+    replaceOptions(job, jobs);
+    if (previous && previous !== job.value) job.value = '';
+    if (hashView() === 'restore' && previous !== job.value) syncRestoreArchives();
+  }
   renderRestoreTargets();
   if (skipView !== 'archives') {
     replaceOptions($('#archive-repository'), repos);
@@ -4640,7 +4646,6 @@ function toggleRestoreDestination() {
 }
 
 function prepareRestore(jobId, archive, legacy = false, paths = [], checkpoint = false) {
-  goToView('restore');
   const form = $('#restore-form');
   form.elements.job_id.value = String(jobId);
   form.elements.target_host_id.value = '';
@@ -4654,23 +4659,44 @@ function prepareRestore(jobId, archive, legacy = false, paths = [], checkpoint =
   form.elements.overwrite_existing.checked = false;
   toggleRestoreDestination();
   form.elements.paths.value = paths.join('\n');
-  syncRestoreArchives(true, archive);
+  // Navigate only after the job and its filters are ready. Navigation loads the list once.
+  goToView('restore', true, archive);
 }
 
 async function syncRestoreArchives(force = false, preferredArchive = '') {
   const form = $('#restore-form');
   const jobId = +form.elements.job_id.value;
-  if (!jobId) return;
+  const select = form.elements.archive;
+  const previous = state.restoreArchiveRequest;
+  if (!jobId) {
+    state.restoreArchiveRequest = null;
+    select.innerHTML = '<option value="">Zuerst Backup-Job auswählen</option>';
+    return;
+  }
   const allArchives = form.elements.allow_legacy_archive.checked;
   const considerCheckpoints = form.elements.consider_checkpoints.checked;
-  const select = form.elements.archive;
-  const previous = preferredArchive || select.value;
+  // Preserve the intended name while the select contains a loading or error placeholder.
+  const archive = preferredArchive || (previous?.jobId === jobId ? select.value || previous.archive : '');
+  const request = {jobId, archive};
+  state.restoreArchiveRequest = request;
+  const isCurrent = () => state.restoreArchiveRequest === request && +form.elements.job_id.value === jobId;
   select.innerHTML = '<option value="">Archive werden geladen …</option>';
   try {
     const result = await api(`/jobs/${jobId}/archives?all_archives=${allArchives}&consider_checkpoints=${considerCheckpoints}`);
-    select.innerHTML = result.archives.length ? result.archives.map((archive) => `<option value="${esc(archive.name)}">${esc(archive.name)}${archive.checkpoint ? ' · Checkpoint (unvollständig)' : ''}${archive.job_name ? ' · ' + esc(archive.job_name) : ' · Legacy/fremd'}</option>`).join('') : '<option value="">Keine Archive vorhanden</option>';
-    if (previous && [...select.options].some((option) => option.value === previous)) select.value = previous;
+    if (!isCurrent()) return;
+    const options = result.archives.map((item) => {
+      const checkpoint = item.checkpoint ? ' · Checkpoint (unvollständig)' : '';
+      return `<option value="${esc(item.name)}">${esc(item.name)}${checkpoint} · ${esc(item.job_name || 'Legacy/fremd')}</option>`;
+    }).join('');
+    const missing = archive && !result.archives.some((item) => item.name === archive);
+    // Keep the required select empty instead of submitting a different archive.
+    const unavailable = missing
+      ? `<option value="">${esc(translateMessage('Gewähltes Archiv nicht verfügbar'))} · ${esc(archive)}</option>`
+      : '';
+    select.innerHTML = unavailable + options || '<option value="">Keine Archive vorhanden</option>';
+    if (archive && !missing) select.value = archive;
   } catch (error) {
+    if (!isCurrent()) return;
     select.innerHTML = '<option value="">Archivliste nicht verfügbar</option>';
     if (force) toast(error.message, true);
   }
@@ -5129,6 +5155,7 @@ async function logout(callServer = true) {
   refreshInitialized = false;
   refreshFailures = 0;
   dirtyViews.clear();
+  state.restoreArchiveRequest = null;
   clearTimeout(state.systemHealthTimer);
   clearTimeout(state.headerNetworkTimer);
   state.systemHealth = null;

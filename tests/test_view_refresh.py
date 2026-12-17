@@ -191,3 +191,85 @@ vm.runInContext(part("const viewResources =", "async function loadRunsOnly(")
   assert.equal(timers.size,0);
 })().catch(err=>{console.error(err);process.exit(1)});
 """, str(script)], check=True, timeout=15)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
+def test_restore_selection_survives_out_of_order_archive_responses():
+    script = Path(__file__).parents[1] / "app/static/app.js"
+    subprocess.run(["node", "-e", r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const src = require("node:fs").readFileSync(process.argv[1], "utf8");
+const part = (start, end) => src.slice(src.indexOf(start), src.indexOf(end, src.indexOf(start)));
+const archive = {
+  value: "",
+  set innerHTML(html) {
+    this.options = [...html.matchAll(/<option value="([^"]*)"/g)].map(([,value]) => ({value}));
+    this.value = this.options[0]?.value || "";
+  }
+};
+const fields = {archive, job_id:{value:"1"}, target_host_id:{}, target_directory:{},
+  allow_legacy_archive:{}, consider_checkpoints:{}, restore_mode:{}, dry_run:{},
+  overwrite_existing:{}, paths:{}};
+const form = {elements:fields, dataset:{}};
+const calls = [], errors = [];
+const ctx = {
+  state:{}, $:s => s === "#restore-form" ? form : {}, $$:()=>[],
+  validView:()=>true, isSystemView:()=>false, syncSystemWorkspaceNavigation(){},
+  requestViewRefresh(){}, renderRestoreTargets(){}, toggleRestoreDestination(){},
+  location:{hash:"#archives"}, history:{pushState(){}}, window:{matchMedia:()=>({matches:false})},
+  esc:String, translateMessage:String, toast:msg=>errors.push(msg),
+  api:url=>new Promise((resolve,reject)=>calls.push({url,resolve,reject}))
+};
+vm.createContext(ctx);
+vm.runInContext(part("function goToView(", "async function goToRuns(") +
+                part("function prepareRestore(", "function formatBytes("), ctx);
+const reply = async (call,...names) => {
+  call.resolve({archives:names.map(name=>({name}))});
+  await new Promise(resolve=>setImmediate(resolve));
+};
+(async()=>{
+  ctx.prepareRestore(2,"older",true,["home","mnt"],true);
+  assert.deepEqual(calls.map(c=>c.url),["/jobs/2/archives?all_archives=true&consider_checkpoints=true"]);
+  await reply(calls.shift(),"new","older");
+  assert.equal(archive.value,"older");
+  assert.equal(fields.paths.value,"home\nmnt");
+
+  // A stale response or error must not touch the new selection, even for the same job.
+  ctx.prepareRestore(1,"foreign");
+  const oldJob = calls.shift();
+  ctx.prepareRestore(2,"new");
+  const oldSelection = calls.shift();
+  ctx.prepareRestore(2,"older",false,["mnt"]);
+  await reply(calls.shift(),"new","older");
+  await reply(oldJob);
+  oldSelection.reject(new Error("stale"));
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.deepEqual(errors,[]);
+  assert.equal(archive.value,"older");
+  assert.equal(fields.paths.value,"mnt");
+
+  // Revisiting while loading must not forget the intended archive.
+  ctx.goToView("restore");
+  ctx.goToView("restore");
+  const late = calls.shift();
+  await reply(calls.shift(),"new","older");
+  await reply(late,"new");
+  assert.equal(archive.value,"older");
+  ctx.goToView("restore");
+  await reply(calls.shift(),"new");
+  assert.equal(archive.value,"");
+  assert.equal(archive.options[1].value,"new");
+  ctx.goToView("restore");
+  await reply(calls.shift(),"new","older");
+  assert.equal(archive.value,"older");
+  archive.value = "new";
+  ctx.goToView("restore");
+  await reply(calls.shift(),"older","new");
+  assert.equal(archive.value,"new");
+  fields.job_id.value = "1";
+  ctx.syncRestoreArchives(true);
+  await reply(calls.shift(),"first");
+  assert.equal(archive.value,"first");
+})().catch(err=>{console.error(err); process.exitCode=1;});
+""", str(script)], check=True)

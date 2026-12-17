@@ -874,6 +874,8 @@
       "Zeitlimit für die Archivabfrage erreicht. Bitte prüfe die Repository-Verbindung.": "The archive request timed out. Check the repository connection.",
       "Archivliste konnte nicht geladen werden.": "Archive list could not be loaded.",
       "Archivliste nicht verfügbar": "Archive list unavailable",
+      "Gewähltes Archiv nicht verfügbar": "Selected archive unavailable",
+      "Keine Archive vorhanden": "No archives available",
       "Archivliste nicht verfügbar. Die Fehlermeldung steht oberhalb der Liste.": "Archive list unavailable. The error is shown above the list.",
       "Archivlöschung konnte nicht gestartet werden": "Archive deletion could not be started",
       "Archivumbenennung konnte nicht gestartet werden": "Archive rename could not be started",
