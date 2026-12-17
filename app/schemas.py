@@ -909,7 +909,8 @@ class RestoreIn(BaseModel):
     target_directory: str | None = Field(default=None, max_length=500)
     target_layout: str = Field(default="selection-root", pattern="^(selection-root|archive-paths)$")
     dry_run: bool = True
-    overwrite_existing: bool = False
+    overwrite_existing: bool = Field(default=False, strict=True)
+    skip_existing: bool = Field(default=False, strict=True)
     allow_legacy_archive: bool = False
 
     @field_validator("paths")
@@ -926,21 +927,22 @@ class RestoreIn(BaseModel):
 
     @model_validator(mode="after")
     def valid_destination(self):
+        if self.skip_existing and self.overwrite_existing:
+            raise ValueError("Choose either skip or overwrite for existing files")
         if self.restore_mode == "original":
             if not self.paths:
                 raise ValueError("restoring to original locations requires at least one selected file or directory")
             self.target_directory = None
-            if not self.dry_run and not self.overwrite_existing:
+            if not self.dry_run and not (self.overwrite_existing or self.skip_existing):
                 raise ValueError("in-place restore requires explicit overwrite confirmation")
         else:
             target = (self.target_directory or "").strip()
             if not target:
                 raise ValueError("target directory is required for an alternative restore destination")
             path = PurePosixPath(target)
-            if not target.startswith("/") or ".." in path.parts or any(c in target for c in "\x00\r\n"):
+            if not target.startswith("/") or not path.name or ".." in path.parts or any(c in target for c in "\x00\r\n"):
                 raise ValueError("restore target must be a safe absolute path")
             self.target_directory = target
-            self.overwrite_existing = False
         return self
 
 

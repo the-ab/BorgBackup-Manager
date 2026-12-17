@@ -332,8 +332,14 @@
 <label>Zielverzeichnis auf dem Gerät<input name="target_directory" placeholder="/srv/restore/2026-07-12"/></label>
 <label>Anordnung im Ziel<select name="target_layout"><option selected="" value="selection-root">Ausgewählte Datei/Ordner direkt im Ziel ablegen</option><option value="archive-paths">Vollständige Archivpfade beibehalten</option></select></label>
 </div>
+<label>Vorhandene Daten<select name="existing_files" aria-describedby="restore-conflict-help">
+<option value="empty">Nur in leeres Zielverzeichnis wiederherstellen</option>
+<option value="skip">Vorhandene Dateien überspringen</option>
+<option value="overwrite">Vorhandene Dateien überschreiben</option>
+</select></label>
+<p class="hint" id="restore-conflict-help" aria-live="polite"></p>
 <label class="check"><input checked="" name="dry_run" type="checkbox"/> Nur testen (empfohlen)</label>
-<label class="check hidden" id="restore-overwrite-confirm"><input name="overwrite_existing" type="checkbox"/> Ich bestätige, dass vorhandene Dateien am Originalpfad ersetzt werden können.</label>
+<label class="check hidden" id="restore-overwrite-confirm"><input name="overwrite_existing" type="checkbox"/> Ich bestätige, dass vorhandene Dateien im gewählten Ziel ersetzt werden dürfen.</label>
 <label class="check"><input name="allow_legacy_archive" type="checkbox"/> Legacy-/fremdes Archiv dieses Repositorys ausdrücklich zulassen</label>
 <label class="check"><input name="consider_checkpoints" type="checkbox"/> Unvollständige Checkpoint-Archive zur Auswahl anzeigen</label>
 <button id="restore-submit" type="submit">Restore testen</button><div class="persistent-info hidden" id="restore-status"></div></form>

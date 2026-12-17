@@ -4621,8 +4621,21 @@ function toggleRestoreDestination() {
   const targetMode = mode === 'target';
   $('#restore-target-options').classList.toggle('hidden', !targetMode);
   form.elements.target_directory.required = targetMode;
-  $('#restore-overwrite-confirm').classList.toggle('hidden', targetMode || dryRun);
-  if (targetMode || dryRun) form.elements.overwrite_existing.checked = false;
+  const choice = form.elements.existing_files;
+  const empty = choice.querySelector('option[value="empty"]');
+  empty.hidden = empty.disabled = !targetMode;
+  if (form.dataset.destinationMode !== mode) choice.value = targetMode ? 'empty' : 'overwrite';
+  form.dataset.destinationMode = mode;
+  const hints = {
+    empty: 'Der Zielordner muss leer sein oder wird neu angelegt.',
+    skip: 'Nur fehlende Pfade ergänzen. Auch unvollständige Dateien bleiben erhalten. Abweichende Größen werden gemeldet.',
+    overwrite: targetMode
+      ? 'Gleichnamige Dateien der Auswahl werden ersetzt. Ohne Pfadauswahl gilt dies für das gesamte Archiv.'
+      : 'Gleichnamige Dateien an den ausgewählten Originalpfaden werden ersetzt.',
+  };
+  $('#restore-conflict-help').textContent = translateMessage(hints[choice.value]);
+  $('#restore-overwrite-confirm').classList.toggle('hidden', choice.value !== 'overwrite' || dryRun);
+  form.elements.overwrite_existing.checked = false;
   $('#restore-submit').textContent = dryRun ? 'Restore testen' : 'Wiederherstellung starten';
 }
 
@@ -4636,6 +4649,7 @@ function prepareRestore(jobId, archive, legacy = false, paths = [], checkpoint =
   form.elements.allow_legacy_archive.checked = Boolean(legacy);
   form.elements.consider_checkpoints.checked = Boolean(checkpoint);
   form.elements.restore_mode.value = 'original';
+  delete form.dataset.destinationMode;
   form.elements.dry_run.checked = true;
   form.elements.overwrite_existing.checked = false;
   toggleRestoreDestination();
@@ -4853,12 +4867,16 @@ $('#use-browser-selection').onclick = () => {
   prepareRestore(state.activeBrowser.job_id, state.activeBrowser.archive, legacy, [...state.browserSelection], checkpoint);
 };
 $('#restore-form').elements.job_id.onchange = () => {
+  $('#restore-form').elements.dry_run.checked = true;
+  delete $('#restore-form').dataset.destinationMode;
+  toggleRestoreDestination();
   renderRestoreTargets();
   syncRestoreArchives(true);
 };
 $('#restore-form').elements.target_host_id.onchange = (event) => {
   const form = event.target.form;
   if (event.target.value) form.elements.restore_mode.value = 'target';
+  delete form.dataset.destinationMode;
   form.elements.target_directory.value = '';
   form.elements.dry_run.checked = true;
   form.elements.overwrite_existing.checked = false;
@@ -4868,6 +4886,10 @@ $('#restore-form').elements.allow_legacy_archive.onchange = () => syncRestoreArc
 $('#restore-form').elements.consider_checkpoints.onchange = () => syncRestoreArchives(true);
 $$('#restore-form input[name=restore_mode]').forEach((input) => input.onchange = toggleRestoreDestination);
 $('#restore-form').elements.dry_run.onchange = toggleRestoreDestination;
+$('#restore-form').elements.existing_files.onchange = toggleRestoreDestination;
+$('#restore-form').addEventListener('input', (event) => {
+  if (event.target.name !== 'overwrite_existing') event.currentTarget.elements.overwrite_existing.checked = false;
+});
 
 toggleRepositoryMode();
 toggleCompressionMode();
@@ -5180,7 +5202,8 @@ $('#restore-form').onsubmit = async (event) => {
     status.textContent = 'Für die Wiederherstellung am Originalpfad muss mindestens eine Datei oder ein Ordner ausgewählt sein.';
     status.classList.remove('hidden'); status.classList.add('error-state'); return;
   }
-  if (!dryRun && restoreMode === 'original' && form.get('overwrite_existing') !== 'on') {
+  const conflict = form.get('existing_files');
+  if (!dryRun && conflict === 'overwrite' && form.get('overwrite_existing') !== 'on') {
     status.textContent = 'Bitte die mögliche Ersetzung vorhandener Dateien ausdrücklich bestätigen.';
     status.classList.remove('hidden'); status.classList.add('error-state'); return;
   }
@@ -5192,9 +5215,11 @@ $('#restore-form').onsubmit = async (event) => {
       target_directory: restoreMode === 'target' ? form.get('target_directory') : null,
       target_layout: form.get('target_layout'),
       dry_run: dryRun,
-      overwrite_existing: form.get('overwrite_existing') === 'on',
+      overwrite_existing: conflict === 'overwrite' && (dryRun || form.get('overwrite_existing') === 'on'),
+      skip_existing: conflict === 'skip',
       allow_legacy_archive: form.get('allow_legacy_archive') === 'on',
     };
+    event.target.elements.overwrite_existing.checked = false;
     const result = await api(`/jobs/${+form.get('job_id')}/restore`, {method: 'POST', body: JSON.stringify(payload)});
     status.textContent = `${dryRun ? 'Restore-Test' : 'Wiederherstellung'} als Lauf #${result.run_id} gestartet.`;
     status.classList.remove('hidden');

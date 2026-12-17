@@ -1,6 +1,8 @@
 # Release Notes
 
-## v1.5.0 — SSH-Endpunkt für Wiederherstellungen pro Repository
+## v1.5.0 — Restore-Netzweg und vorhandene Dateien
+
+- Bei der Wiederherstellung kannst du vorhandene Dateien überspringen oder das Überschreiben gezielt bestätigen. Alternative Zielordner müssen standardmäßig weiterhin leer sein. Beim Überspringen meldet BBM abweichende Dateigrößen und zählt nur die noch benötigten Archivobjekte für den Fortschritt.
 
 - Für jedes verwaltete Repository lässt sich beim Anlegen, Importieren oder Bearbeiten eine eigene Adresse des Managers mit optionalem Port eintragen. Ohne Eintrag gilt der bisherige Standard.
 - Die Wiederherstellungsansicht zeigt den SSH-Endpunkt für den gewählten Job. Testlauf und Wiederherstellung verwenden diesen Endpunkt auf dem ursprünglichen oder einem anderen eingerichteten Zielgerät. Die SSH-Hostschlüsselprüfung bleibt aktiv. Backups und externe Repositories bleiben unverändert.

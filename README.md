@@ -359,7 +359,15 @@ Under **Repositories → Edit → Restore SSH endpoint**, enter another address 
 
 The restore form shows the endpoint for the selected job. The target device must be able to reach it and verify the same repository SSH host key. Check connectivity with a dry run. The setting applies to new dry runs and restores. Backup connections, the controller connection, NFS mounts and the Borg location stay unchanged. External repositories use their own URL.
 
-After an interruption a new restore starts the selection from the beginning. An alternative destination must be empty. Check any files already written for completeness and restore missing or incomplete paths into a new empty directory.
+### Existing data
+
+- **Restore only to an empty directory** is the default for an alternative destination. BBM creates a missing directory.
+- **Skip existing files** adds missing paths. Existing files are kept even when their contents differ. Different file sizes produce a warning with up to ten example paths. Equal sizes do not prove identical contents.
+- **Overwrite existing files** requires explicit confirmation before writing. At an alternative destination, this replaces matching regular files in the selection and leaves unrelated files intact. An empty path selection covers the entire archive. Original locations always require a selection.
+
+After an interruption choose the same archive, device, destination, selection and layout. **Skip** checks the paths again without resuming at a byte offset. Check incomplete files and restore those paths again with **Overwrite**. When changing the selection, check the target layout because the common parent can change.
+
+The target device checks paths before extraction. Keep the destination free of concurrent changes through completion. When adding to or overwriting files at an alternative destination, BBM creates a temporary list of the archive paths to extract on the device. Existing directories are reused. Symlinks in parent paths, ambiguous paths and unsafe type changes stop the operation.
 
 Restore supports archive and path selection, dry-run, original paths and an alternative destination. Under **Target device**, choose an existing enabled device with a trusted SSH host key. It needs Borg, the BBM controller SSH connection, and connectivity to the repository SSH endpoint. The selected backup job provides the archive and repository. For a managed repository, BBM grants temporary repository access for the restore. Existing destination data should be protected with an application-consistent backup before restore.
 

@@ -343,6 +343,20 @@ def test_restore_to_original_location_uses_filesystem_root_and_confirmation(job)
     assert remote.endswith("-- / 0 original archive-paths")
 
 
+def test_existing_file_options_use_the_selected_restore_layout(job):
+    for option in ("skip_existing", "overwrite_existing"):
+        command = restore_command(
+            job, "bbm-job-42-host-2026", ["home/user/file"], "/srv/restore here", False,
+            target_layout="selection-root", **{option: True},
+        )
+        assert "BBMRESTORE" in command.argv[-1]
+        assert "--patterns-from" in command.argv[-1]
+        assert "2 " + option.split("_")[0] + " 0 ::bbm-job-42-host-2026" in command.argv[-1]
+    with pytest.raises(ValueError):
+        restore_command(job, "bbm-job-42-host-2026", [], "/srv/restore", False,
+                        overwrite_existing=True, skip_existing=True)
+
+
 def test_restore_selection_root_strips_common_parent(job):
     command = restore_command(
         job, "bbm-job-42-host-2026", ["home/user/Documents/report.pdf"],

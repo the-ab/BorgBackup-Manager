@@ -616,7 +616,15 @@ Unter **Repositories → Bearbeiten → SSH-Endpunkt für den Restore** kannst d
 
 Die Wiederherstellungsansicht zeigt die Adresse zum gewählten Job. Das Zielgerät muss sie erreichen und dort denselben SSH-Hostschlüssel vorfinden. Prüfe den Weg mit **Nur testen**. Der Endpunkt gilt für neue Testläufe und Wiederherstellungen. Backup-Verbindungen, die Steuerverbindung zum Gerät, NFS-Mounts und die Borg-Adresse bleiben unverändert. Externe Repositories verwenden ihre eigene URL.
 
-Nach einem Abbruch beginnt ein neuer Lauf mit der gewählten Auswahl von vorn. Ein alternatives Ziel muss leer sein. Bereits geschriebene Dateien können unvollständig sein. Prüfe sie und stelle fehlende oder unvollständige Pfade in einen neuen leeren Ordner wieder her.
+#### Vorhandene Daten
+
+- **Nur in leeres Zielverzeichnis wiederherstellen** ist der Standard für ein alternatives Ziel. BBM legt einen fehlenden Zielordner an.
+- **Vorhandene Dateien überspringen** ergänzt nur fehlende Pfade. Bereits vorhandene Dateien bleiben auch bei abweichendem Inhalt erhalten. Abweichende Dateigrößen führen zu einer Warnung mit bis zu zehn Beispielpfaden. Gleiche Größe ist kein Nachweis für identischen Inhalt.
+- **Vorhandene Dateien überschreiben** erfordert beim Schreiben eine zusätzliche Bestätigung. Am alternativen Ziel werden reguläre Dateien der Auswahl ersetzt. Andere Dateien bleiben erhalten. Ohne Pfadauswahl umfasst der Lauf das gesamte Archiv.
+
+Nach einem Abbruch wähle dasselbe Archiv, Gerät, Ziel, dieselbe Pfadauswahl und dasselbe Layout. Mit **Überspringen** prüft BBM die Pfade neu. Ein gespeicherter Dateioffset ist dafür nicht erforderlich. Prüfe unvollständige Dateien und stelle sie gezielt mit **Überschreiben** erneut her. Kontrolliere beim Ändern der Auswahl die Anordnung im Ziel, da sich die Auswahlwurzel verschieben kann.
+
+Die Prüfung läuft auf dem Zielgerät vor der Extraktion. Währenddessen und bis zum Abschluss darf kein anderer Prozess das Ziel verändern. Für das Ergänzen und Überschreiben in alternativen Zielen erstellt BBM eine temporäre Liste der benötigten Archivpfade auf dem Zielgerät. Vorhandene Verzeichnisse werden weiterverwendet. Symbolische Links im Verzeichnispfad, nicht eindeutig darstellbare Pfade oder riskante Typwechsel stoppen den Vorgang.
 
 #### Archivauswahl
 
@@ -640,7 +648,7 @@ Vor dem eigentlichen Restore ermittelt BBM die Anzahl und Gesamtgröße der ausg
 
 #### Originalpfad
 
-Ausgewählte Dateien und Ordner werden auf dem Client an ihren ursprünglichen absoluten Pfad zurückgeschrieben. Ein produktiver Lauf erfordert eine ausdrückliche Bestätigung, weil bestehende Dateien überschrieben werden können.
+Am Originalpfad ist eine Pfadauswahl erforderlich. Du kannst vorhandene Dateien überspringen oder das Überschreiben ausdrücklich bestätigen.
 
 #### Alternatives Ziel
 

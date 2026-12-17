@@ -27,6 +27,7 @@ from app.models import Host, Job, Repository
 from app.repository_cache import manager_repository_cache_dir
 from app.repository_io import Mount
 from app.restore_endpoint import RESTORE_ENDPOINT_KEY, restore_ssh_options
+from app.restore_plan import RESTORE_PLAN
 from app.schemas import validate_create_options
 from app.vault import get_repository_secret, get_system_secret, load_repository_environment
 
@@ -2315,6 +2316,7 @@ def restore_command(
     target_layout: str = "archive-paths",
     overwrite_existing: bool = False,
     *,
+    skip_existing: bool = False,
     target_host: Host | None = None,
     repository_ssh_credentials: tuple[str, str] | None = None,
 ) -> Command:
@@ -2327,17 +2329,19 @@ def restore_command(
     if target_layout not in {"selection-root", "archive-paths"}:
         raise ValueError("Unsupported restore path layout")
 
+    if overwrite_existing and skip_existing:
+        raise ValueError("Choose either skip or overwrite for existing files")
     if restore_mode == "original":
         if not paths:
             raise ValueError("Restore to original locations requires selected archive paths")
-        if not dry_run and not overwrite_existing:
+        if not dry_run and not (overwrite_existing or skip_existing):
             raise ValueError("In-place restore requires explicit overwrite confirmation")
         effective_target = "/"
     else:
         if not target:
             raise ValueError("Restore target is required")
         target_path = PurePosixPath(target)
-        if not target.startswith("/") or ".." in target_path.parts or any(c in target for c in "\x00\r\n"):
+        if not target.startswith("/") or not target_path.name or ".." in target_path.parts or any(c in target for c in "\x00\r\n"):
             raise ValueError("Restore target must be a safe absolute path")
         effective_target = target
 
@@ -2380,6 +2384,7 @@ sys.exit(return_code)
     baseline_runner = ["python3", "-S", "-c", baseline_program, *baseline]
 
     extract = ["borg", "--lock-wait", "600", "--log-json", "extract", "--progress", "--list"]
+    strip_components = 0
     if dry_run:
         extract.append("--dry-run")
     if restore_mode == "target" and target_layout == "selection-root" and paths:
@@ -2419,12 +2424,13 @@ else
     printf 'FEHLER: Restore-Ziel ist kein Verzeichnis: %s\n' "$target" >&2
     exit 82
   fi
-  mkdir -p -- "$target"
-  if find "$target" -mindepth 1 -maxdepth 1 -print -quit | grep -q .; then
+  mkdir -p -- "$target" || exit 82
+  contents=$(find "$target" -mindepth 1 -maxdepth 1 -print -quit) || exit 82
+  if [ -n "$contents" ]; then
     printf 'FEHLER: Alternatives Restore-Ziel ist nicht leer: %s\n' "$target" >&2
     exit 83
   fi
-  cd -- "$target"
+  cd -- "$target" || exit 82
 fi
 printf '\036BBMRESTORE\tRESTORING\n' >&2
 {shlex.join(extract)}
@@ -2432,6 +2438,15 @@ bbm_restore_rc=$?
 printf '\036BBMRESTORE\tFINISHED\t%s\n' "$bbm_restore_rc" >&2
 exit "$bbm_restore_rc"
 '''.strip()
+    if skip_existing or (restore_mode == "target" and overwrite_existing):
+        # A non-empty destination needs a plan based on the paths *after*
+        # stripping. Only the exact original archive paths in that plan may
+        # be extracted. The device keeps the plan local to this invocation.
+        conflict = "skip" if skip_existing else "overwrite"
+        script = 'exec ' + shlex.join([
+            "python3", "-S", "-c", RESTORE_PLAN, effective_target, str(strip_components),
+            conflict, "1" if dry_run else "0", f"::{archive}", *paths,
+        ])
     env = _remote_env(job.repository)
     if repository_ssh_credentials is not None:
         env.pop("BORG_RSH", None)

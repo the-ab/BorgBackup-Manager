@@ -2663,6 +2663,7 @@ async def queue_job_action(
                 restore.get("restore_mode", "target"),
                 restore.get("target_layout", "archive-paths"),
                 restore.get("overwrite_existing", False),
+                skip_existing=restore.get("skip_existing", False),
                 target_host=restore_target,
                 repository_ssh_credentials=repository_credentials,
             )
