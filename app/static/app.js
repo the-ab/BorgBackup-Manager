@@ -3575,6 +3575,7 @@ function editRepository(id) {
   const form = $('#repo-form');
   form.elements.id.value = repo.id; form.elements.import_directory.value = ''; form.elements.name.value = repo.name;
   form.elements.managed.value = String(repo.managed); form.elements.location.value = repo.managed ? '' : repo.location;
+  form.elements.restore_ssh_endpoint.value = repo.restore_ssh_endpoint || '';
   const serverVersion = form.elements.borg_server_version;
   const customBorgPath = !repo.managed && repo.borg_server_version === null;
   serverVersion.querySelector('option[value=""]').hidden = !customBorgPath;
@@ -3664,6 +3665,8 @@ function toggleRepositoryMode() {
   const editing = Boolean(form.elements.id.value);
   const importing = Boolean(form.elements.import_directory.value);
   $('#repo-external-fields').classList.toggle('hidden', managed);
+  $('#repo-restore-ssh-fields').classList.toggle('hidden', !managed);
+  form.elements.restore_ssh_endpoint.disabled = !managed;
   $('#repo-storage-guard-fields').classList.remove('hidden');
   $('#repo-storage-guard-help').classList.remove('hidden');
   form.elements.storage_guard_mode.disabled = false;
@@ -3817,8 +3820,21 @@ bindForm('#repo-form', (form) => {
   const guardMode = form.get('storage_guard_mode');
   const guardEnabled = guardMode === 'inherit' ? null : guardMode === 'enabled';
   const guardThreshold = form.get('storage_guard_threshold_percent') ? +form.get('storage_guard_threshold_percent') : null;
-  if (importDirectory) return api('/repositories/import', {method: 'POST', body: JSON.stringify({name: form.get('name'), enabled: true, directory_name: importDirectory, encryption_mode: encryption, passphrase: form.get('passphrase') || null, keyfile: form.get('keyfile') || null, storage_guard_enabled: guardEnabled, storage_guard_threshold_percent: guardThreshold})});
-  return api(id ? `/repositories/${id}` : '/repositories', {method: id ? 'PUT' : 'POST', body: JSON.stringify({name: form.get('name'), enabled: existing ? Boolean(existing.enabled) : true, managed, location: managed ? null : form.get('location'), external_ssh_private_key: managed ? null : (form.get('external_ssh_private_key') || null), external_known_hosts: managed ? null : (form.get('external_known_hosts') || null), generate_external_ssh_key: managed ? false : form.get('generate_external_ssh_key') === 'on', scan_external_host_key: managed ? false : form.get('scan_external_host_key') === 'on', encryption_mode: encryption, passphrase: form.get('passphrase') || null, keyfile: form.get('keyfile') || null, passphrase_env: null, borg_server_version: managed ? undefined : (form.get('borg_server_version') || undefined), storage_guard_enabled: guardEnabled, storage_guard_threshold_percent: guardThreshold})});
+  const fields = {
+    name: form.get('name'), enabled: existing ? Boolean(existing.enabled) : true,
+    encryption_mode: encryption, passphrase: form.get('passphrase') || null, keyfile: form.get('keyfile') || null,
+    restore_ssh_endpoint: managed || importDirectory ? (form.get('restore_ssh_endpoint')?.trim() || null) : undefined,
+    storage_guard_enabled: guardEnabled, storage_guard_threshold_percent: guardThreshold,
+  };
+  if (importDirectory) return api('/repositories/import', {method: 'POST', body: JSON.stringify({...fields, directory_name: importDirectory})});
+  return api(id ? `/repositories/${id}` : '/repositories', {method: id ? 'PUT' : 'POST', body: JSON.stringify({
+    ...fields, managed, location: managed ? null : form.get('location'), passphrase_env: null,
+    external_ssh_private_key: managed ? null : (form.get('external_ssh_private_key') || null),
+    external_known_hosts: managed ? null : (form.get('external_known_hosts') || null),
+    generate_external_ssh_key: !managed && form.get('generate_external_ssh_key') === 'on',
+    scan_external_host_key: !managed && form.get('scan_external_host_key') === 'on',
+    borg_server_version: managed ? undefined : (form.get('borg_server_version') || undefined),
+  })});
 }, ['dashboard', 'repositories', 'jobs']);
 
 bindForm('#job-form', (form) => {
@@ -4571,6 +4587,16 @@ function renderRestoreTargets() {
   const select = form.elements.target_host_id;
   const job = state.jobs.find((item) => item.id === +form.elements.job_id.value);
   const original = state.hosts.find((host) => host.id === job?.host_id);
+  const repo = state.repos.find((item) => item.id === job?.repository_id);
+  const route = $('#restore-ssh-route');
+  route.textContent = '';
+  if (repo?.managed && URL.canParse(repo.location)) {
+    const standard = new URL(repo.location);
+    const endpoint = repo.restore_ssh_endpoint ? new URL('ssh://' + repo.restore_ssh_endpoint) : standard;
+    const label = currentLanguage() === 'en' ? 'Restore SSH endpoint' : 'SSH-Endpunkt für den Restore';
+    route.textContent = label + ' · ' + endpoint.hostname + ':' + (endpoint.port || standard.port || '22');
+  }
+  route.classList.toggle('hidden', !route.textContent);
   if (original?.id === +select.value) select.value = '';
   const english = currentLanguage() === 'en';
   const fallback = english ? 'Backup job device' : 'Gerät des Backup-Jobs';

@@ -266,6 +266,50 @@ def test_restore_dry_run_does_not_create_target(job):
 
 
 
+@pytest.mark.asyncio
+@pytest.mark.parametrize("temporary", [False, True])
+async def test_restore_routes_list_and_extract_without_changing_borg_location(job, tmp_path, temporary):
+    job.repository.extra_env_json = json.dumps({"BBM_RESTORE_SSH_ENDPOINT": "restore.example.org:2022"})
+    assert "restore.example.org" not in backup_command(job).argv[-1]
+    assert "restore.example.org" not in repository_command(job, "probe").argv[-1]
+    probe = tmp_path / "borg"
+    probe.write_text(
+        '#!/bin/sh\n'
+        'test -z "$BBM_RESTORE_SSH_ENDPOINT" || exit 77\n'
+        'printf "%s|%s|%s\\n" "$BORG_REPO" "$BORG_RSH" "$*" >> "$HOME/calls"\n'
+    )
+    probe.chmod(0o700)
+    command = restore_command(
+        job, "bbm-job-42-host-2026", [], "/srv/restore", True,
+        repository_ssh_credentials=("test-identity", "test-pin") if temporary else None,
+    )
+    assert "BORG_RELOCATED_REPO_ACCESS_IS_OK" not in command.argv[-1]
+    assert "test-identity" not in command.preview
+    # Execute both remote shells, including temporary credential setup.
+    command.argv = ["sh", "-c", command.argv[-1]]
+    command.env = {"HOME": str(tmp_path), "XDG_CACHE_HOME": str(tmp_path), "PATH": f"{tmp_path}:{os.environ['PATH']}"}
+    code, _, error = await execute(command)
+    assert code == 0, error
+    calls = (tmp_path / "calls").read_text().splitlines()
+    assert len(calls) == 2 and " list " in calls[0] and " extract " in calls[1]
+    for call in calls:
+        location, ssh, _ = call.split("|")
+        assert location == job.repository.location
+        assert "HostName=restore.example.org -o Port=2022" in ssh
+        assert "HostKeyAlias=[nas]:2222" in ssh and "StrictHostKeyChecking=yes" in ssh
+        assert ("bbm_repository_7_ed25519" in ssh) is not temporary
+        assert "UserKnownHostsFile=" in ssh
+
+
+def test_restore_endpoint_inherits_port_and_revalidates_saved_data(job):
+    job.repository.extra_env_json = json.dumps({"BBM_RESTORE_SSH_ENDPOINT": "192.0.2.44"})
+    command = restore_command(job, "bbm-job-42-host-2026", [], "/srv/restore", False)
+    assert "HostName=192.0.2.44 -o Port=2222" in command.argv[-1]
+    job.repository.extra_env_json = json.dumps({"BBM_RESTORE_SSH_ENDPOINT": "host -o ProxyCommand=bad"})
+    with pytest.raises(ValueError):
+        restore_command(job, "bbm-job-42-host-2026", [], "/srv/restore", False)
+
+
 def test_real_restore_requires_empty_non_symlink_target(job):
     command = restore_command(
         job,

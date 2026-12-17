@@ -7,6 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
+from app.restore_endpoint import RESTORE_ENDPOINT_KEY, parse_restore_endpoint
 from app.schedules import normalize_schedule
 
 
@@ -172,7 +173,25 @@ class HostScanIn(BaseModel):
 BorgServerVersion = Literal["default", "1.2", "1.4"]
 
 
-class RepositoryIn(BaseModel):
+class RestoreEndpointIn(BaseModel):
+    restore_ssh_endpoint: str | None = Field(default=None, max_length=259)
+
+    @field_validator("restore_ssh_endpoint")
+    @classmethod
+    def valid_restore_endpoint(cls, value: str | None) -> str | None:
+        if value is None or value == "":
+            return None
+        parse_restore_endpoint(value)
+        return value
+
+    @model_validator(mode="after")
+    def managed_endpoint_only(self):
+        if self.restore_ssh_endpoint and not getattr(self, "managed", True):
+            raise ValueError("Restore SSH endpoint requires a managed repository")
+        return self
+
+
+class RepositoryIn(RestoreEndpointIn):
     name: str = Field(min_length=1, max_length=100)
     enabled: bool = True
     location: str | None = Field(default=None, max_length=500)
@@ -268,7 +287,7 @@ class RepositoryIn(BaseModel):
         if any("\x00" in value or "\n" in value or "\r" in value for value in values.values()):
             raise ValueError("environment values must be single-line strings")
         reserved = {
-            "BORG_REPO", "BORG_RSH", "BORG_PASSPHRASE", "BORG_PASSPHRASE_FD",
+            RESTORE_ENDPOINT_KEY, "BORG_REPO", "BORG_RSH", "BORG_PASSPHRASE", "BORG_PASSPHRASE_FD",
             "BORG_PASSCOMMAND", "BORG_KEY_FILE", "BORG_CACHE_DIR", "BORG_SECURITY_DIR",
             "BORG_RELOCATED_REPO_ACCESS_IS_OK", "TZ", "PATH", "HOME", "SHELL", "USER", "LOGNAME",
             "PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
@@ -288,6 +307,7 @@ class RepositoryLocationChange(BaseModel):
 
 class RepositoryOut(BaseModel):
     id: int
+    restore_ssh_endpoint: str | None = None
     name: str
     enabled: bool = True
     location: str
@@ -333,7 +353,7 @@ class RepositoryOut(BaseModel):
     external_parallel_label: str | None = None
 
 
-class RepositoryImportIn(BaseModel):
+class RepositoryImportIn(RestoreEndpointIn):
     name: str = Field(min_length=1, max_length=100)
     enabled: bool = True
     directory_name: str = Field(min_length=1, max_length=255)
@@ -533,7 +553,7 @@ class RunBulkDeleteIn(BaseModel):
     run_ids: list[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(min_length=1, max_length=500)
 
 
-class RepositoryUpdate(BaseModel):
+class RepositoryUpdate(RestoreEndpointIn):
     name: str = Field(min_length=1, max_length=100)
     enabled: bool | None = None
     location: str | None = Field(default=None, max_length=500)

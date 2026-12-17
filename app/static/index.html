@@ -150,6 +150,10 @@
 <option value="none">none – unverschlüsselt und nicht authentifiziert</option>
 </select></label>
 </div>
+<div id="repo-restore-ssh-fields">
+<label>SSH-Endpunkt für den Restore<input name="restore_ssh_endpoint" maxlength="259" autocomplete="off" spellcheck="false" placeholder="Standard übernehmen" aria-describedby="repo-restore-ssh-help"/></label>
+<p class="hint" id="repo-restore-ssh-help">Leer lassen für den Standard. Für ein anderes Netz die Adresse desselben Managers eintragen, optional mit Port, z. B. backup.example.org:2222. Backups bleiben unverändert.</p>
+</div>
 <div class="repository-form-grid storage-guard-options" id="repo-storage-guard-fields">
 <label>Speicherplatz-Sperre<select name="storage_guard_mode"><option value="inherit">Globale Einstellung übernehmen</option><option value="enabled">Für dieses Repository aktivieren</option><option value="disabled">Für dieses Repository deaktivieren</option></select></label>
 <label>Eigene Sperrgrenze in Prozent<input max="100" min="1" name="storage_guard_threshold_percent" placeholder="globale Grenze" type="number"/></label>
@@ -315,6 +319,7 @@
 <section class="view" id="view-restore"><div class="restore-grid">
 <form class="panel form-panel" id="restore-form"><p class="eyebrow">Kontrollierter Restore</p><h2>Dateien wiederherstellen</h2>
 <label>Backup-Job<select name="job_id" required=""></select></label>
+<p class="hint hidden" id="restore-ssh-route" aria-live="polite"></p>
 <label>Archivname<select name="archive" required=""><option value="">Zuerst Backup-Job auswählen</option></select></label>
 <label>Pfade im Archiv <span>(einer pro Zeile; für Originalpfad erforderlich)</span><textarea name="paths" placeholder="home/user/Dokumente"></textarea></label>
 <fieldset class="restore-destination"><legend>Wiederherstellungsziel</legend>

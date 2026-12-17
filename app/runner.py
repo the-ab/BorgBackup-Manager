@@ -26,6 +26,7 @@ from app.external_repository import storage_probe_target_from_location
 from app.models import Host, Job, Repository
 from app.repository_cache import manager_repository_cache_dir
 from app.repository_io import Mount
+from app.restore_endpoint import RESTORE_ENDPOINT_KEY, restore_ssh_options
 from app.schemas import validate_create_options
 from app.vault import get_repository_secret, get_system_secret, load_repository_environment
 
@@ -2435,6 +2436,13 @@ exit "$bbm_restore_rc"
     if repository_ssh_credentials is not None:
         env.pop("BORG_RSH", None)
         env["_BBM_EXTERNAL_SSH_KEY"], env["_BBM_EXTERNAL_KNOWN_HOSTS"] = repository_ssh_credentials
+    if job.repository.storage_path:
+        endpoint = json.loads(job.repository.extra_env_json or "{}").get(RESTORE_ENDPOINT_KEY)
+        if endpoint:
+            # Run after the credential wrapper has selected the permanent or
+            # temporary SSH key. Both list and extract keep the same BORG_REPO.
+            options = restore_ssh_options(job.repository.location, endpoint)
+            script = 'export BORG_RSH="${BORG_RSH:?}"' + shlex.quote(" " + options) + "\n" + script
     return _ssh_argv(
         target_host if target_host is not None else job.host,
         ["sh", "-c", script, "--", effective_target, "1" if dry_run else "0", restore_mode, target_layout],
