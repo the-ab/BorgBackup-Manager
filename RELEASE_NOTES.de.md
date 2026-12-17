@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.5.0 — SSH-Endpunkt für Wiederherstellungen pro Repository
+
+- Für jedes verwaltete Repository lässt sich beim Anlegen, Importieren oder Bearbeiten eine eigene Adresse des Managers mit optionalem Port eintragen. Ohne Eintrag gilt der bisherige Standard.
+- Die Wiederherstellungsansicht zeigt den SSH-Endpunkt für den gewählten Job. Testlauf und Wiederherstellung verwenden diesen Endpunkt auf dem ursprünglichen oder einem anderen eingerichteten Zielgerät. Die SSH-Hostschlüsselprüfung bleibt aktiv. Backups und externe Repositories bleiben unverändert.
+
 ## v1.4.10 — Zielgerät für Wiederherstellungen auswählen
 
 - Unter **Zielgerät** stehen bereits eingerichtete, aktive Geräte mit bestätigtem SSH-Hostschlüssel zur Auswahl. Der vorhandene Backup-Job liefert Archiv und Repository. Das gewählte Gerät braucht keinen eigenen Backup-Job.

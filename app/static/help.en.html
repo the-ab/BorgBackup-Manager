@@ -1,6 +1,6 @@
 <article class="panel help-guide" data-i18n-skip>
   <header class="help-hero">
-    <div><p class="eyebrow">Operations manual</p><h2>Using BorgBackup Manager</h2><p>This manual covers all features in version 1.4.10, from installation and sign-in through devices, repositories, jobs and schedules to archive management, restore, user permissions and diagnostics.</p></div>
+    <div><p class="eyebrow">Operations manual</p><h2>Using BorgBackup Manager</h2><p>This manual covers all features in version 1.5.0, from installation and sign-in through devices, repositories, jobs and schedules to archive management, restore, user permissions and diagnostics.</p></div>
     <div class="help-version">Debian 13 · Borg 1.2–1.4 · Europe/Berlin</div>
   </header>
   <nav class="help-toc" aria-label="Table of contents">
@@ -71,6 +71,8 @@
   </section>
 
   <section id="help-restore" class="help-section"><h3>10. Restore</h3>
+    <p>Under <b>Repositories → Edit → Restore SSH endpoint</b>, enter another address of the same manager for a managed repository. The port is optional. Leave the field blank for the default. The restore form shows the endpoint for the selected job. Test it from the selected target device. Backups are unaffected.</p>
+    <p>After an interruption, a new restore starts the selection from the beginning. Check files already written and restore missing or incomplete paths into a new empty directory.</p>
     <p>Select a job and archive, then enter paths manually or copy them from the archive browser. A dry run writes no files and should always be performed first. Under <b>Target device</b>, choose an existing enabled device. The destination path applies on that device.</p><p><b>Live progress:</b> Before extraction, BBM counts the selected files/objects and sums their original size in a streamed metadata pass. The live dialog then shows total and remaining objects, total and remaining size, percentage, current rate, ETA and current path. Final values remain in the execution log. Large selections require one additional archive metadata pass, but the full item list is never loaded into manager memory.</p>
     <table class="help-table"><thead><tr><th>Target mode</th><th>Result</th></tr></thead><tbody><tr><td>Original location</td><td>Extracts relative to the client root. Overwriting existing files requires explicit confirmation.</td></tr><tr><td>Alternative target, remove selection root</td><td>Places the selected file or directory directly in the target.</td></tr><tr><td>Alternative target, preserve structure</td><td>Creates the complete archive path below the target directory.</td></tr></tbody></table>
   </section>

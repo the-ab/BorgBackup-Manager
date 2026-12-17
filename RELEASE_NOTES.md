@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.5.0 — Restore SSH endpoint per repository
+
+- When creating, importing or editing a managed repository, you can enter another address of the manager with an optional port. Leave the field blank to keep the current default.
+- The restore form shows the SSH endpoint for the selected job. Dry runs and restores use it on the original device or another registered target device. SSH host key verification stays enabled. Backups and external repositories are unaffected.
+
 ## v1.4.10 — Choose a restore target device
 
 - **Target device** lists existing enabled devices with a trusted SSH host key. The existing backup job supplies the archive and repository. The target device needs no backup job of its own.

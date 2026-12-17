@@ -798,7 +798,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.4.10`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.5.0`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -4590,11 +4590,15 @@ function renderRestoreTargets() {
   const repo = state.repos.find((item) => item.id === job?.repository_id);
   const route = $('#restore-ssh-route');
   route.textContent = '';
-  if (repo?.managed && URL.canParse(repo.location)) {
-    const standard = new URL(repo.location);
-    const endpoint = repo.restore_ssh_endpoint ? new URL('ssh://' + repo.restore_ssh_endpoint) : standard;
-    const label = currentLanguage() === 'en' ? 'Restore SSH endpoint' : 'SSH-Endpunkt für den Restore';
-    route.textContent = label + ' · ' + endpoint.hostname + ':' + (endpoint.port || standard.port || '22');
+  if (repo?.managed) {
+    try {
+      const standard = new URL(repo.location);
+      const endpoint = repo.restore_ssh_endpoint ? new URL('ssh://' + repo.restore_ssh_endpoint) : standard;
+      const label = currentLanguage() === 'en' ? 'Restore SSH endpoint' : 'SSH-Endpunkt für den Restore';
+      route.textContent = label + ' · ' + endpoint.hostname + ':' + (endpoint.port || standard.port || '22');
+    } catch {
+      route.textContent = currentLanguage() === 'en' ? 'Invalid restore SSH endpoint' : 'Ungültiger SSH-Endpunkt für den Restore';
+    }
   }
   route.classList.toggle('hidden', !route.textContent);
   if (original?.id === +select.value) select.value = '';
