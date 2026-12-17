@@ -6,27 +6,27 @@
 <meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>BorgBackup Manager</title>
 <meta content="#174c46" name="theme-color"/>
-<link href="/static/favicon.svg?v=1.4.10" rel="icon" type="image/svg+xml"/>
-<script src="/static/theme-init.js?v=1.4.10"></script>
-<link href="/static/style.css?v=1.4.10" rel="stylesheet"/>
+<link href="/static/favicon.svg?v=1.5.0" rel="icon" type="image/svg+xml"/>
+<script src="/static/theme-init.js?v=1.5.0"></script>
+<link href="/static/style.css?v=1.5.0" rel="stylesheet"/>
 </head>
 <body>
 <div class="login-shell" id="login">
 <form class="login-card" id="login-form">
-<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.4.10"/>
+<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.5.0"/>
 <p class="eyebrow">BorgBackup Manager</p>
 <h1>Zentrale für deine Backups.</h1>
 <label>Benutzername<input autocomplete="username" autofocus="" id="login-username" required="" type="text"/></label>
 <label>Passwort<input autocomplete="current-password" id="login-password" required="" type="password"/></label>
 <label class="hidden" id="login-second-factor-field">2FA-Code oder Wiederherstellungscode<input autocomplete="one-time-code" id="login-second-factor" maxlength="32" type="text"/><small>Authenticator-Code oder einmaligen Wiederherstellungscode eingeben.</small></label>
 <button type="submit">Verwaltung öffnen</button>
-<p class="login-version">Version <b id="login-version">v1.4.10</b></p>
+<p class="login-version">Version <b id="login-version">v1.5.0</b></p>
 <p class="error" id="login-error"></p>
 </form>
 </div>
 <div class="app-shell hidden" id="app">
 <aside>
-<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.4.10"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
+<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.5.0"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
 <nav id="main-navigation">
 <span class="nav-label">Betrieb</span>
 <button class="active" data-view="dashboard">Übersicht</button>
@@ -149,6 +149,10 @@
 <option value="authenticated">authenticated – unverschlüsselt, authentifiziert</option>
 <option value="none">none – unverschlüsselt und nicht authentifiziert</option>
 </select></label>
+</div>
+<div id="repo-restore-ssh-fields">
+<label>SSH-Endpunkt für den Restore<input name="restore_ssh_endpoint" maxlength="259" autocomplete="off" spellcheck="false" placeholder="Standard übernehmen" aria-describedby="repo-restore-ssh-help"/></label>
+<p class="hint" id="repo-restore-ssh-help">Leer lassen für den Standard. Für ein anderes Netz die Adresse desselben Managers eintragen, optional mit Port, z. B. backup.example.org:2222. Backups bleiben unverändert.</p>
 </div>
 <div class="repository-form-grid storage-guard-options" id="repo-storage-guard-fields">
 <label>Speicherplatz-Sperre<select name="storage_guard_mode"><option value="inherit">Globale Einstellung übernehmen</option><option value="enabled">Für dieses Repository aktivieren</option><option value="disabled">Für dieses Repository deaktivieren</option></select></label>
@@ -315,6 +319,7 @@
 <section class="view" id="view-restore"><div class="restore-grid">
 <form class="panel form-panel" id="restore-form"><p class="eyebrow">Kontrollierter Restore</p><h2>Dateien wiederherstellen</h2>
 <label>Backup-Job<select name="job_id" required=""></select></label>
+<p class="hint hidden" id="restore-ssh-route" aria-live="polite"></p>
 <label>Archivname<select name="archive" required=""><option value="">Zuerst Backup-Job auswählen</option></select></label>
 <label>Pfade im Archiv <span>(einer pro Zeile; für Originalpfad erforderlich)</span><textarea name="paths" placeholder="home/user/Dokumente"></textarea></label>
 <fieldset class="restore-destination"><legend>Wiederherstellungsziel</legend>
@@ -327,8 +332,14 @@
 <label>Zielverzeichnis auf dem Gerät<input name="target_directory" placeholder="/srv/restore/2026-07-12"/></label>
 <label>Anordnung im Ziel<select name="target_layout"><option selected="" value="selection-root">Ausgewählte Datei/Ordner direkt im Ziel ablegen</option><option value="archive-paths">Vollständige Archivpfade beibehalten</option></select></label>
 </div>
+<label>Vorhandene Daten<select name="existing_files" aria-describedby="restore-conflict-help">
+<option value="empty">Nur in leeres Zielverzeichnis wiederherstellen</option>
+<option value="skip">Vorhandene Dateien überspringen</option>
+<option value="overwrite">Vorhandene Dateien überschreiben</option>
+</select></label>
+<p class="hint" id="restore-conflict-help" aria-live="polite"></p>
 <label class="check"><input checked="" name="dry_run" type="checkbox"/> Nur testen (empfohlen)</label>
-<label class="check hidden" id="restore-overwrite-confirm"><input name="overwrite_existing" type="checkbox"/> Ich bestätige, dass vorhandene Dateien am Originalpfad ersetzt werden können.</label>
+<label class="check hidden" id="restore-overwrite-confirm"><input name="overwrite_existing" type="checkbox"/> Ich bestätige, dass vorhandene Dateien im gewählten Ziel ersetzt werden dürfen.</label>
 <label class="check"><input name="allow_legacy_archive" type="checkbox"/> Legacy-/fremdes Archiv dieses Repositorys ausdrücklich zulassen</label>
 <label class="check"><input name="consider_checkpoints" type="checkbox"/> Unvollständige Checkpoint-Archive zur Auswahl anzeigen</label>
 <button id="restore-submit" type="submit">Restore testen</button><div class="persistent-info hidden" id="restore-status"></div></form>
@@ -597,6 +608,6 @@
 </dialog>
 </main>
 </div>
-<script src="/static/i18n.js?v=1.4.10"></script><script src="/static/app.js?v=1.4.10"></script>
+<script src="/static/i18n.js?v=1.5.0"></script><script src="/static/app.js?v=1.5.0"></script>
 </body>
 </html>

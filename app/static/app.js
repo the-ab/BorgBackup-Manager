@@ -798,7 +798,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.4.10`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.5.0`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -3575,6 +3575,7 @@ function editRepository(id) {
   const form = $('#repo-form');
   form.elements.id.value = repo.id; form.elements.import_directory.value = ''; form.elements.name.value = repo.name;
   form.elements.managed.value = String(repo.managed); form.elements.location.value = repo.managed ? '' : repo.location;
+  form.elements.restore_ssh_endpoint.value = repo.restore_ssh_endpoint || '';
   const serverVersion = form.elements.borg_server_version;
   const customBorgPath = !repo.managed && repo.borg_server_version === null;
   serverVersion.querySelector('option[value=""]').hidden = !customBorgPath;
@@ -3664,6 +3665,8 @@ function toggleRepositoryMode() {
   const editing = Boolean(form.elements.id.value);
   const importing = Boolean(form.elements.import_directory.value);
   $('#repo-external-fields').classList.toggle('hidden', managed);
+  $('#repo-restore-ssh-fields').classList.toggle('hidden', !managed);
+  form.elements.restore_ssh_endpoint.disabled = !managed;
   $('#repo-storage-guard-fields').classList.remove('hidden');
   $('#repo-storage-guard-help').classList.remove('hidden');
   form.elements.storage_guard_mode.disabled = false;
@@ -3817,8 +3820,21 @@ bindForm('#repo-form', (form) => {
   const guardMode = form.get('storage_guard_mode');
   const guardEnabled = guardMode === 'inherit' ? null : guardMode === 'enabled';
   const guardThreshold = form.get('storage_guard_threshold_percent') ? +form.get('storage_guard_threshold_percent') : null;
-  if (importDirectory) return api('/repositories/import', {method: 'POST', body: JSON.stringify({name: form.get('name'), enabled: true, directory_name: importDirectory, encryption_mode: encryption, passphrase: form.get('passphrase') || null, keyfile: form.get('keyfile') || null, storage_guard_enabled: guardEnabled, storage_guard_threshold_percent: guardThreshold})});
-  return api(id ? `/repositories/${id}` : '/repositories', {method: id ? 'PUT' : 'POST', body: JSON.stringify({name: form.get('name'), enabled: existing ? Boolean(existing.enabled) : true, managed, location: managed ? null : form.get('location'), external_ssh_private_key: managed ? null : (form.get('external_ssh_private_key') || null), external_known_hosts: managed ? null : (form.get('external_known_hosts') || null), generate_external_ssh_key: managed ? false : form.get('generate_external_ssh_key') === 'on', scan_external_host_key: managed ? false : form.get('scan_external_host_key') === 'on', encryption_mode: encryption, passphrase: form.get('passphrase') || null, keyfile: form.get('keyfile') || null, passphrase_env: null, borg_server_version: managed ? undefined : (form.get('borg_server_version') || undefined), storage_guard_enabled: guardEnabled, storage_guard_threshold_percent: guardThreshold})});
+  const fields = {
+    name: form.get('name'), enabled: existing ? Boolean(existing.enabled) : true,
+    encryption_mode: encryption, passphrase: form.get('passphrase') || null, keyfile: form.get('keyfile') || null,
+    restore_ssh_endpoint: managed || importDirectory ? (form.get('restore_ssh_endpoint')?.trim() || null) : undefined,
+    storage_guard_enabled: guardEnabled, storage_guard_threshold_percent: guardThreshold,
+  };
+  if (importDirectory) return api('/repositories/import', {method: 'POST', body: JSON.stringify({...fields, directory_name: importDirectory})});
+  return api(id ? `/repositories/${id}` : '/repositories', {method: id ? 'PUT' : 'POST', body: JSON.stringify({
+    ...fields, managed, location: managed ? null : form.get('location'), passphrase_env: null,
+    external_ssh_private_key: managed ? null : (form.get('external_ssh_private_key') || null),
+    external_known_hosts: managed ? null : (form.get('external_known_hosts') || null),
+    generate_external_ssh_key: !managed && form.get('generate_external_ssh_key') === 'on',
+    scan_external_host_key: !managed && form.get('scan_external_host_key') === 'on',
+    borg_server_version: managed ? undefined : (form.get('borg_server_version') || undefined),
+  })});
 }, ['dashboard', 'repositories', 'jobs']);
 
 bindForm('#job-form', (form) => {
@@ -4571,6 +4587,20 @@ function renderRestoreTargets() {
   const select = form.elements.target_host_id;
   const job = state.jobs.find((item) => item.id === +form.elements.job_id.value);
   const original = state.hosts.find((host) => host.id === job?.host_id);
+  const repo = state.repos.find((item) => item.id === job?.repository_id);
+  const route = $('#restore-ssh-route');
+  route.textContent = '';
+  if (repo?.managed) {
+    try {
+      const standard = new URL(repo.location);
+      const endpoint = repo.restore_ssh_endpoint ? new URL('ssh://' + repo.restore_ssh_endpoint) : standard;
+      const label = currentLanguage() === 'en' ? 'Restore SSH endpoint' : 'SSH-Endpunkt für den Restore';
+      route.textContent = label + ' · ' + endpoint.hostname + ':' + (endpoint.port || standard.port || '22');
+    } catch {
+      route.textContent = currentLanguage() === 'en' ? 'Invalid restore SSH endpoint' : 'Ungültiger SSH-Endpunkt für den Restore';
+    }
+  }
+  route.classList.toggle('hidden', !route.textContent);
   if (original?.id === +select.value) select.value = '';
   const english = currentLanguage() === 'en';
   const fallback = english ? 'Backup job device' : 'Gerät des Backup-Jobs';
@@ -4591,8 +4621,21 @@ function toggleRestoreDestination() {
   const targetMode = mode === 'target';
   $('#restore-target-options').classList.toggle('hidden', !targetMode);
   form.elements.target_directory.required = targetMode;
-  $('#restore-overwrite-confirm').classList.toggle('hidden', targetMode || dryRun);
-  if (targetMode || dryRun) form.elements.overwrite_existing.checked = false;
+  const choice = form.elements.existing_files;
+  const empty = choice.querySelector('option[value="empty"]');
+  empty.hidden = empty.disabled = !targetMode;
+  if (form.dataset.destinationMode !== mode) choice.value = targetMode ? 'empty' : 'overwrite';
+  form.dataset.destinationMode = mode;
+  const hints = {
+    empty: 'Der Zielordner muss leer sein oder wird neu angelegt.',
+    skip: 'Nur fehlende Pfade ergänzen. Auch unvollständige Dateien bleiben erhalten. Abweichende Größen werden gemeldet.',
+    overwrite: targetMode
+      ? 'Gleichnamige Dateien der Auswahl werden ersetzt. Ohne Pfadauswahl gilt dies für das gesamte Archiv.'
+      : 'Gleichnamige Dateien an den ausgewählten Originalpfaden werden ersetzt.',
+  };
+  $('#restore-conflict-help').textContent = translateMessage(hints[choice.value]);
+  $('#restore-overwrite-confirm').classList.toggle('hidden', choice.value !== 'overwrite' || dryRun);
+  form.elements.overwrite_existing.checked = false;
   $('#restore-submit').textContent = dryRun ? 'Restore testen' : 'Wiederherstellung starten';
 }
 
@@ -4606,6 +4649,7 @@ function prepareRestore(jobId, archive, legacy = false, paths = [], checkpoint =
   form.elements.allow_legacy_archive.checked = Boolean(legacy);
   form.elements.consider_checkpoints.checked = Boolean(checkpoint);
   form.elements.restore_mode.value = 'original';
+  delete form.dataset.destinationMode;
   form.elements.dry_run.checked = true;
   form.elements.overwrite_existing.checked = false;
   toggleRestoreDestination();
@@ -4823,12 +4867,16 @@ $('#use-browser-selection').onclick = () => {
   prepareRestore(state.activeBrowser.job_id, state.activeBrowser.archive, legacy, [...state.browserSelection], checkpoint);
 };
 $('#restore-form').elements.job_id.onchange = () => {
+  $('#restore-form').elements.dry_run.checked = true;
+  delete $('#restore-form').dataset.destinationMode;
+  toggleRestoreDestination();
   renderRestoreTargets();
   syncRestoreArchives(true);
 };
 $('#restore-form').elements.target_host_id.onchange = (event) => {
   const form = event.target.form;
   if (event.target.value) form.elements.restore_mode.value = 'target';
+  delete form.dataset.destinationMode;
   form.elements.target_directory.value = '';
   form.elements.dry_run.checked = true;
   form.elements.overwrite_existing.checked = false;
@@ -4838,6 +4886,10 @@ $('#restore-form').elements.allow_legacy_archive.onchange = () => syncRestoreArc
 $('#restore-form').elements.consider_checkpoints.onchange = () => syncRestoreArchives(true);
 $$('#restore-form input[name=restore_mode]').forEach((input) => input.onchange = toggleRestoreDestination);
 $('#restore-form').elements.dry_run.onchange = toggleRestoreDestination;
+$('#restore-form').elements.existing_files.onchange = toggleRestoreDestination;
+$('#restore-form').addEventListener('input', (event) => {
+  if (event.target.name !== 'overwrite_existing') event.currentTarget.elements.overwrite_existing.checked = false;
+});
 
 toggleRepositoryMode();
 toggleCompressionMode();
@@ -5150,7 +5202,8 @@ $('#restore-form').onsubmit = async (event) => {
     status.textContent = 'Für die Wiederherstellung am Originalpfad muss mindestens eine Datei oder ein Ordner ausgewählt sein.';
     status.classList.remove('hidden'); status.classList.add('error-state'); return;
   }
-  if (!dryRun && restoreMode === 'original' && form.get('overwrite_existing') !== 'on') {
+  const conflict = form.get('existing_files');
+  if (!dryRun && conflict === 'overwrite' && form.get('overwrite_existing') !== 'on') {
     status.textContent = 'Bitte die mögliche Ersetzung vorhandener Dateien ausdrücklich bestätigen.';
     status.classList.remove('hidden'); status.classList.add('error-state'); return;
   }
@@ -5162,9 +5215,11 @@ $('#restore-form').onsubmit = async (event) => {
       target_directory: restoreMode === 'target' ? form.get('target_directory') : null,
       target_layout: form.get('target_layout'),
       dry_run: dryRun,
-      overwrite_existing: form.get('overwrite_existing') === 'on',
+      overwrite_existing: conflict === 'overwrite' && (dryRun || form.get('overwrite_existing') === 'on'),
+      skip_existing: conflict === 'skip',
       allow_legacy_archive: form.get('allow_legacy_archive') === 'on',
     };
+    event.target.elements.overwrite_existing.checked = false;
     const result = await api(`/jobs/${+form.get('job_id')}/restore`, {method: 'POST', body: JSON.stringify(payload)});
     status.textContent = `${dryRun ? 'Restore-Test' : 'Wiederherstellung'} als Lauf #${result.run_id} gestartet.`;
     status.classList.remove('hidden');

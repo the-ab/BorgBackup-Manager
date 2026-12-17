@@ -253,6 +253,47 @@ def test_managed_repository_can_be_created_unencrypted(monkeypatch):
     assert queued == [response.json()["id"]]
 
 
+def test_managed_restore_endpoint_is_independent_and_survives_old_clients(monkeypatch):
+    monkeypatch.setattr(main_module, "queue_repository_init", lambda _id: 1)
+    fields = {"name": "Restore network", "managed": True, "encryption_mode": "none"}
+    with TestClient(app) as client:
+        created = client.post("/api/repositories", headers=AUTH, json={
+            **fields, "restore_ssh_endpoint": "192.0.2.23",
+        })
+        assert created.status_code == 201, created.text
+        repo = created.json()
+        assert repo["restore_ssh_endpoint"] == "192.0.2.23"
+        assert repo["extra_env"] == {}
+        url = f"/api/repositories/{repo['id']}"
+        old_client = client.put(url, headers=AUTH, json={**fields, "extra_env": {"LANG": "C"}})
+        assert old_client.json()["restore_ssh_endpoint"] == "192.0.2.23"
+        edited = client.put(url, headers=AUTH, json={**fields, "restore_ssh_endpoint": "[2001:db8::8]:2022"})
+        assert edited.status_code == 200, edited.text
+        main_module.sync_managed_repository_locations()
+        listed = client.get("/api/repositories", headers=AUTH).json()
+        saved = next(item for item in listed if item["id"] == repo["id"])
+        assert saved["restore_ssh_endpoint"] == "[2001:db8::8]:2022"
+        assert saved["location"] == repo["location"]
+        assert saved["extra_env"] == {"LANG": "C"}
+        cleared = client.put(url, headers=AUTH, json={**fields, "restore_ssh_endpoint": None})
+        assert cleared.json()["restore_ssh_endpoint"] is None
+        assert cleared.json()["extra_env"] == {"LANG": "C"}
+
+
+def test_restore_endpoint_rejects_external_repositories_and_unsafe_input():
+    fields = {"name": "Invalid restore network", "managed": True, "encryption_mode": "none"}
+    with TestClient(app) as client:
+        for endpoint in ("-oProxyCommand=x", "a b", "a\nb", "ssh://example.org", "user@host",
+                         "bad/path", "example.org:0", "host:65536", "999.1.1.1", "x%h", "[bad::g]"):
+            result = client.post("/api/repositories", headers=AUTH, json={**fields, "restore_ssh_endpoint": endpoint})
+            assert result.status_code == 422, endpoint
+        for extra in ({"managed": False, "location": "ssh://borg@host/./repo", "restore_ssh_endpoint": "other"},
+                      {"extra_env": {"BBM_RESTORE_SSH_ENDPOINT": "other"}}):
+            payload = {**fields, **extra}
+            assert client.post("/api/repositories", headers=AUTH, json=payload).status_code == 422
+            assert client.put("/api/repositories/1234", headers=AUTH, json=payload).status_code == 422
+
+
 def test_repository_can_be_edited_without_reentering_stored_passphrase(monkeypatch):
     monkeypatch.setattr(main_module, "queue_repository_init", lambda _repository_id: 1)
     with TestClient(app) as client:
@@ -713,6 +754,7 @@ def test_existing_repository_can_be_discovered_and_imported(monkeypatch, tmp_pat
             json={
                 "name": f"Imported {suffix}",
                 "directory_name": existing.relative_to(repository_root).as_posix(),
+                "restore_ssh_endpoint": "restore.example.org:2022",
                 "encryption_mode": "none",
             },
         )
@@ -723,6 +765,7 @@ def test_existing_repository_can_be_discovered_and_imported(monkeypatch, tmp_pat
     assert any(item["directory_name"] == relative for item in discovered.json())
     assert imported.status_code == 201
     assert imported.json()["managed"] is True
+    assert imported.json()["restore_ssh_endpoint"] == "restore.example.org:2022"
     assert imported.json()["initialized"] is True
     assert all(item["directory_name"] != relative for item in discovered_after.json())
     assert imported.json()["location"].endswith("/./" + relative)
