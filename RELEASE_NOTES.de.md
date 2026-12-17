@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.4.10 — Zielgerät für Wiederherstellungen auswählen
+
+- Unter **Zielgerät** stehen bereits eingerichtete, aktive Geräte mit bestätigtem SSH-Hostschlüssel zur Auswahl. Der vorhandene Backup-Job liefert Archiv und Repository. Das gewählte Gerät braucht keinen eigenen Backup-Job.
+- Für verwaltete Repositories erhält das gewählte Gerät einen temporären Repository-Zugang für diesen Lauf. Das Laufprotokoll nennt das Zielgerät.
+
 ## v1.4.9 — Archivinhalt im Hintergrund laden
 
 - „Inhalt durchsuchen“ lädt Archivverzeichnisse im Hintergrund. Die WebUI zeigt an, dass Borg noch liest, und ruft die Einträge über kurze Anfragen ab. Auch übergeordnete Ordner, die nur in den Pfaden der gesicherten Dateien vorkommen, lassen sich öffnen. Ausgewählte Dateien und Ordner können in die Wiederherstellung übernommen werden.

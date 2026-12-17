@@ -883,6 +883,7 @@ class UserPasswordResetIn(BaseModel):
 
 class RestoreIn(BaseModel):
     archive: str = Field(min_length=1, max_length=300)
+    target_host_id: int | None = Field(default=None, gt=0)
     paths: list[str] = Field(default_factory=list)
     restore_mode: str = Field(default="original", pattern="^(original|target)$")
     target_directory: str | None = Field(default=None, max_length=500)

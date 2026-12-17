@@ -798,7 +798,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.4.9`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.4.10`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -1721,6 +1721,7 @@ function fillSelects(skipView = null) {
     replaceOptions($('#schedule-form select[name=target_job_ids]'), jobs);
   }
   if (skipView !== 'restore' && !dirtyViews.has('restore')) $$('select[name=job_id]').forEach((select) => replaceOptions(select, jobs));
+  renderRestoreTargets();
   if (skipView !== 'archives') {
     replaceOptions($('#archive-repository'), repos);
     const storedRepository = localStorage.getItem('bbm-archive-repository');
@@ -4561,6 +4562,28 @@ async function exportBrowserSelection() {
   } finally { button.disabled = false; }
 }
 
+function restoreTargetAvailable(host) {
+  return Boolean(host?.enabled && host.host_key);
+}
+
+function renderRestoreTargets() {
+  const form = $('#restore-form');
+  const select = form.elements.target_host_id;
+  const job = state.jobs.find((item) => item.id === +form.elements.job_id.value);
+  const original = state.hosts.find((host) => host.id === job?.host_id);
+  if (original?.id === +select.value) select.value = '';
+  const english = currentLanguage() === 'en';
+  const fallback = english ? 'Backup job device' : 'Gerät des Backup-Jobs';
+  const unavailable = english ? 'Selected target device unavailable' : 'Gewähltes Zielgerät nicht verfügbar';
+  const hosts = state.hosts.filter((host) => host.id !== original?.id && restoreTargetAvailable(host));
+  const options = hosts.map((host) => `<option value="${host.id}">${esc(host.name)}</option>`).join('');
+  const missing = select.value && !hosts.some((host) => host.id === +select.value);
+  replaceOptions(select,
+    `<option value="">${esc(original ? fallback + " · " + original.name : fallback)}</option>` +
+    (missing ? `<option value="${esc(select.value)}">${esc(unavailable)}</option>` : '') + options
+  );
+}
+
 function toggleRestoreDestination() {
   const form = $('#restore-form');
   const mode = form.elements.restore_mode.value;
@@ -4577,16 +4600,17 @@ function prepareRestore(jobId, archive, legacy = false, paths = [], checkpoint =
   goToView('restore');
   const form = $('#restore-form');
   form.elements.job_id.value = String(jobId);
+  form.elements.target_host_id.value = '';
+  renderRestoreTargets();
+  form.elements.target_directory.value = '';
   form.elements.allow_legacy_archive.checked = Boolean(legacy);
   form.elements.consider_checkpoints.checked = Boolean(checkpoint);
   form.elements.restore_mode.value = 'original';
   form.elements.dry_run.checked = true;
   form.elements.overwrite_existing.checked = false;
   toggleRestoreDestination();
-  syncRestoreArchives(true, archive).then(() => {
-    form.elements.archive.value = archive;
-    if (paths.length) form.elements.paths.value = paths.join('\n');
-  });
+  form.elements.paths.value = paths.join('\n');
+  syncRestoreArchives(true, archive);
 }
 
 async function syncRestoreArchives(force = false, preferredArchive = '') {
@@ -4798,7 +4822,18 @@ $('#use-browser-selection').onclick = () => {
   const checkpoint = state.archiveData?.archives?.find((archive) => archive.name === state.activeBrowser.archive)?.checkpoint;
   prepareRestore(state.activeBrowser.job_id, state.activeBrowser.archive, legacy, [...state.browserSelection], checkpoint);
 };
-$('#restore-form').elements.job_id.onchange = () => syncRestoreArchives(true);
+$('#restore-form').elements.job_id.onchange = () => {
+  renderRestoreTargets();
+  syncRestoreArchives(true);
+};
+$('#restore-form').elements.target_host_id.onchange = (event) => {
+  const form = event.target.form;
+  if (event.target.value) form.elements.restore_mode.value = 'target';
+  form.elements.target_directory.value = '';
+  form.elements.dry_run.checked = true;
+  form.elements.overwrite_existing.checked = false;
+  toggleRestoreDestination();
+};
 $('#restore-form').elements.allow_legacy_archive.onchange = () => syncRestoreArchives(true);
 $('#restore-form').elements.consider_checkpoints.onchange = () => syncRestoreArchives(true);
 $$('#restore-form input[name=restore_mode]').forEach((input) => input.onchange = toggleRestoreDestination);
@@ -5102,10 +5137,15 @@ $('#restore-form').onsubmit = async (event) => {
   const form = new FormData(event.target);
   const dryRun = form.get('dry_run') === 'on';
   const restoreMode = form.get('restore_mode');
+  const targetHostId = event.target.elements.target_host_id.value;
   const paths = lines(form.get('paths'));
   const status = $('#restore-status');
   status.classList.add('hidden');
   status.classList.remove('error-state');
+  if (targetHostId && !restoreTargetAvailable(state.hosts.find((host) => host.id === +targetHostId))) {
+    status.textContent = currentLanguage() === 'en' ? 'Select an available target device.' : 'Wähle ein verfügbares Zielgerät.';
+    status.classList.remove('hidden'); status.classList.add('error-state'); return;
+  }
   if (restoreMode === 'original' && !paths.length) {
     status.textContent = 'Für die Wiederherstellung am Originalpfad muss mindestens eine Datei oder ein Ordner ausgewählt sein.';
     status.classList.remove('hidden'); status.classList.add('error-state'); return;
@@ -5117,6 +5157,7 @@ $('#restore-form').onsubmit = async (event) => {
   try {
     const payload = {
       archive: form.get('archive'), paths,
+      target_host_id: targetHostId ? Number(targetHostId) : null,
       restore_mode: restoreMode,
       target_directory: restoreMode === 'target' ? form.get('target_directory') : null,
       target_layout: form.get('target_layout'),

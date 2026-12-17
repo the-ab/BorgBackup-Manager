@@ -55,6 +55,9 @@ class Command:
     # Bound at admission so a detached mount cannot redirect a queued backup.
     nfs_backup_target: tuple[str, Mount] | None = None
     backup_policy: BackupPolicy | None = None
+    restore_target: Host | None = None
+    restore_repository_public_key: str | None = None
+    restore_repository_path: str | None = None
 
 
 class CommandCancelled(RuntimeError):
@@ -2310,6 +2313,9 @@ def restore_command(
     restore_mode: str = "target",
     target_layout: str = "archive-paths",
     overwrite_existing: bool = False,
+    *,
+    target_host: Host | None = None,
+    repository_ssh_credentials: tuple[str, str] | None = None,
 ) -> Command:
     archive = validate_archive_name(archive)
     if not allow_legacy_archive and not any(archive.startswith(prefix) for prefix in job_archive_prefixes(job)):
@@ -2425,10 +2431,14 @@ bbm_restore_rc=$?
 printf '\036BBMRESTORE\tFINISHED\t%s\n' "$bbm_restore_rc" >&2
 exit "$bbm_restore_rc"
 '''.strip()
+    env = _remote_env(job.repository)
+    if repository_ssh_credentials is not None:
+        env.pop("BORG_RSH", None)
+        env["_BBM_EXTERNAL_SSH_KEY"], env["_BBM_EXTERNAL_KNOWN_HOSTS"] = repository_ssh_credentials
     return _ssh_argv(
-        job.host,
+        target_host if target_host is not None else job.host,
         ["sh", "-c", script, "--", effective_target, "1" if dry_run else "0", restore_mode, target_layout],
-        _remote_env(job.repository),
+        env,
         supervised=True,
     )
 

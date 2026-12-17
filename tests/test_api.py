@@ -3941,3 +3941,95 @@ def test_system_diagnostics_show_external_filesystem_limit_and_occupancy(monkeyp
             assert row["queued_runs"] >= 1
     finally:
         main_module.save_settings(previous)
+
+
+def test_restore_to_existing_device_without_backup_job(monkeypatch, tmp_path):
+    from uuid import uuid4
+
+    suffix = uuid4().hex[:8]
+    repository_root = tmp_path / "repositories"
+    repository_path = repository_root / "archive"
+    repository_path.mkdir(parents=True)
+    (repository_path / "config").touch()
+    permanent_keys = tmp_path / "authorized_keys"
+    restore_keys = tmp_path / "restore-ssh" / "authorized_keys"
+    private_key = "temporary-repository-private-key"
+    public_key = "ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIrestoreDeviceKey bbm-restore"
+    repository_pin = "manager ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIrepositoryPin"
+    monkeypatch.setattr(main_module, "managed_repository_present", lambda repo: True)
+    monkeypatch.setattr(service, "REPOSITORY_ROOT", repository_root)
+    monkeypatch.setattr(service, "REPOSITORY_AUTHORIZED_KEYS_PATH", permanent_keys)
+    monkeypatch.setattr(service, "RESTORE_AUTHORIZED_KEYS_PATH", restore_keys)
+    monkeypatch.setattr(service, "_repository_known_hosts_line", lambda: repository_pin)
+    monkeypatch.setattr(service, "generate_ed25519_keypair", lambda name: (private_key, public_key))
+    monkeypatch.setattr(runner, "get_system_secret", lambda name, default=None: "controller-key" if name == "controller_private_key" else default)
+    archive_checks = []
+    executions = []
+
+    async def archive_exists(job, archive):
+        archive_checks.append((job.id, archive))
+        return True
+
+    async def execute(command, **kwargs):
+        import base64
+
+        executions.append(command)
+        assert "backup@restore-target" in command.argv
+        assert "backup@restore-source" not in command.argv
+        assert private_key not in command.preview
+        assert base64.b64encode(private_key.encode()) in command.stdin_data
+        assert base64.b64encode(repository_pin.encode()) in command.stdin_data
+        content = restore_keys.read_text()
+        assert 'restrict,expiry-time="' in content
+        assert f'--repository {repository_path} --append-only"' in content
+        assert public_key.split()[1] in content
+        assert restore_keys.stat().st_mode & 0o777 == 0o600
+        assert permanent_keys.read_text() == "permanent backup key\n"
+        assert service.restore_target_in_use(command.restore_target.id)
+        return 2, "", "Simulated SSH failure"
+
+    monkeypatch.setattr(main_module, "archive_exists", archive_exists)
+    monkeypatch.setattr(service, "execute", execute)
+
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            source = Host(name=f"restore-source-{suffix}", address="restore-source", port=22, username="backup", enabled=False)
+            target = Host(name=f"restore-target-{suffix}", address="restore-target", port=22, username="backup", enabled=True, host_key=HOST_KEY)
+            untrusted = Host(name=f"restore-unverified-{suffix}", address="restore-unverified", port=22, username="backup", enabled=True)
+            disabled = Host(name=f"restore-disabled-{suffix}", address="restore-disabled", port=22, username="backup", enabled=False, host_key=HOST_KEY)
+            repo = Repository(name=f"restore-repo-{suffix}", storage_path=str(repository_path),
+                              location="ssh://borg@manager:2222/./archive", initialized=True,
+                              encryption_mode="none", enabled=True)
+            job = Job(name=f"restore-job-{suffix}", host=source, repository=repo,
+                      archive_prefix=f"bbm-restore-{suffix}-", source_paths_json='["/sample"]', enabled=False)
+            db.add_all([job, target, untrusted, disabled])
+            db.commit()
+            job_id, name, archive = job.id, target.name, job.archive_prefix + "test"
+            source_id, target_id = source.id, target.id
+            untrusted_id, disabled_id = untrusted.id, disabled.id
+
+        payload = {"archive": archive, "paths": ["sample/a"],
+                   "restore_mode": "target", "target_directory": "/tmp/restore"}
+        for selected, status in [(None, 400), (source_id, 400), (999999999, 404),
+                                 (untrusted_id, 400), (disabled_id, 400)]:
+            response = client.post(f"/api/jobs/{job_id}/restore", headers=AUTH,
+                                   json={"target_host_id": selected, **payload})
+            assert response.status_code == status, response.text
+        assert not executions
+        assert not restore_keys.exists()
+        permanent_keys.write_text("permanent backup key\n")
+        response = client.post(f"/api/jobs/{job_id}/restore", headers=AUTH,
+                               json={"target_host_id": target_id, **payload})
+        assert response.status_code == 202, response.text
+        run = wait_for_run_terminal(client, response.json()["run_id"])
+        assert run["status"] == "failed"
+        assert "Simulated SSH failure" in run["error"]
+        assert name in run["job_name"]
+        assert f"ZIELGERÄT: {name}" in run["log_output"]
+        assert executions and archive_checks[-1] == (job_id, archive)
+        assert restore_keys.read_text() == ""
+
+        with SessionLocal() as db:
+            assert db.get(Job, job_id).host_id == source_id
+            assert db.scalar(select(Job.id).where(Job.host_id == target_id)) is None
+            assert db.scalar(select(HostRepositoryAccess.id).where(HostRepositoryAccess.host_id == target_id)) is None
