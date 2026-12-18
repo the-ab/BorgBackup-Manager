@@ -654,7 +654,7 @@ function markButtonBusy(button, label = 'Wird ausgeführt …') {
   return () => {
     button.disabled = originalDisabled;
     button.classList.remove('action-busy');
-    button.textContent = originalText;
+    if (button.textContent === label || button.textContent === window.BBMI18n?.translateMessage(label)) button.textContent = originalText;
   };
 }
 
@@ -732,8 +732,19 @@ function syncSystemWorkspaceNavigation(view = hashView()) {
   });
 }
 
+function leaveEditView(nextView) {
+  const previous = $('.view.active')?.id;
+  if (previous === 'view-' + nextView) return;
+  if (state.entityEditForm) closeEntityEditDialog({restoreScroll: false});
+  if (previous === 'view-hosts' && $('#host-ssh-action-form')?.elements.id.value) resetHostSshActionForm();
+  if (previous === 'view-users' && $('#user-form')?.elements.id.value) resetUserForm();
+  if (previous === 'view-schedules' && $('#schedule-form')?.elements.id.value) resetScheduleForm();
+  if (previous === 'view-repositories' && $('#repo-form')?.elements.import_directory.value) resetRepositoryForm();
+}
+
 function goToView(view, updateHash = true, preferredArchive = '') {
   if (!validView(view)) view = 'dashboard';
+  leaveEditView(view);
   if (view === 'runs' && updateHash) setRunFilter('all');
   const systemView = isSystemView(view);
   const sidebarView = systemView ? 'settings' : view;
@@ -3472,7 +3483,10 @@ async function cleanupRunHistory(mode) {
   } catch (error) { toast(error.message, true); }
 }
 
+let hostScanRevision = 0;
+
 function clearPendingHostKey(message = 'Der Hostschlüssel muss vor dem Speichern bestätigt werden.') {
+  hostScanRevision++;
   const form = $('#host-form');
   form.dataset.pendingHostKey = '';
   form.dataset.pendingFingerprint = '';
@@ -3509,9 +3523,10 @@ function acceptPendingHostKey() {
 function entityEditResetActiveForm() {
   const form = state.entityEditForm;
   if (!form) return;
-  if (form.id === 'host-form') resetHostForm();
-  else if (form.id === 'repo-form') resetRepositoryForm();
-  else if (form.id === 'job-form') resetJobForm();
+  // A control named "id" shadows HTMLFormElement.id in browsers.
+  if (form === $('#host-form')) resetHostForm();
+  else if (form === $('#repo-form')) resetRepositoryForm();
+  else if (form === $('#job-form')) resetJobForm();
 }
 
 function restoreEntityEditForm() {
@@ -3523,14 +3538,16 @@ function restoreEntityEditForm() {
   state.entityEditPlaceholder = null;
 }
 
-function closeEntityEditDialog({reset = true} = {}) {
+function closeEntityEditDialog({reset = true, restoreScroll = true} = {}) {
   const dialog = $('#entity-edit-dialog');
   const scrollY = state.entityEditScrollY;
   if (reset) entityEditResetActiveForm();
   restoreEntityEditForm();
   if (dialog?.open) dialog.close();
   document.body.classList.remove('entity-edit-dialog-open');
-  requestAnimationFrame(() => window.scrollTo({top: scrollY, behavior: 'auto'}));
+  if (restoreScroll) requestAnimationFrame(() => {
+    if (!state.entityEditForm) window.scrollTo({top: scrollY, behavior: 'auto'});
+  });
 }
 
 function openEntityEditDialog(form, title) {
@@ -3545,6 +3562,7 @@ function openEntityEditDialog(form, title) {
   state.entityEditPlaceholder = placeholder;
   form.classList.add('entity-edit-form-active');
   $('#entity-edit-dialog-title').textContent = title;
+  $('#entity-edit-error').classList.add('hidden');
   $('#entity-edit-dialog-body').appendChild(form);
   const dialog = $('#entity-edit-dialog');
   if (!dialog.open) dialog.showModal();
@@ -3833,6 +3851,17 @@ function editJob(id) {
 function bindForm(selector, handler, impacts) {
   $(selector).addEventListener('submit', async (event) => {
     event.preventDefault();
+    const editor = state.entityEditForm === event.target ? state.entityEditPlaceholder : null;
+    const staleEditor = () => editor && state.entityEditPlaceholder !== editor;
+    if (editor) $('#entity-edit-error').classList.add('hidden');
+    if (selector === '#host-form' && !event.target.elements.host_key.value) {
+      const pending = Boolean(event.target.dataset.pendingHostKey);
+      if (!pending && !$('#scan-host-key').disabled) $('#host-fingerprint').textContent = 'SSH-Fingerprint zuerst prüfen';
+      $('#host-fingerprint-box').classList.add('error');
+      $(pending ? '#accept-host-key' : '#scan-host-key').focus({preventScroll: true});
+      $('#host-fingerprint-box').scrollIntoView({block: 'center'});
+      return;
+    }
     const release = markButtonBusy(event.submitter, 'Wird gespeichert …');
     let busyReleased = false;
     setSyncState('Änderungen werden gespeichert …', 'pending', true);
@@ -3840,6 +3869,10 @@ function bindForm(selector, handler, impacts) {
       await handler(new FormData(event.target));
       release();
       busyReleased = true;
+      if (staleEditor()) {
+        await refreshAreas(impacts, 'Gespeicherte Änderungen werden angezeigt …');
+        return;
+      }
       dirtyViews.delete(hashView());
       const modalEdit = state.entityEditForm === event.target;
       if (modalEdit) closeEntityEditDialog({reset: false});
@@ -3850,13 +3883,20 @@ function bindForm(selector, handler, impacts) {
       else event.target.reset();
       await refreshAreas(impacts, 'Gespeicherte Änderungen werden angezeigt …');
       toast('Gespeichert');
-    } catch (error) { setSyncState('Speichern fehlgeschlagen', 'error'); toast(error.message, true); }
-    finally { if (!busyReleased) release(); }
+    } catch (error) {
+      setSyncState('Speichern fehlgeschlagen', 'error');
+      if (staleEditor()) return;
+      if (state.entityEditForm === event.target) {
+        const warning = $('#entity-edit-error');
+        warning.textContent = error.message;
+        warning.classList.remove('hidden');
+        warning.focus();
+      } else toast(error.message, true);
+    } finally { if (!busyReleased) release(); }
   });
 }
 
 bindForm('#host-form', (form) => {
-  if (!form.get('host_key')) throw new Error('SSH-Fingerprint zuerst prüfen');
   const id = form.get('id');
   return api(id ? `/hosts/${id}` : '/hosts', {method: id ? 'PUT' : 'POST', body: JSON.stringify({name: form.get('name'), address: form.get('address'), username: form.get('username'), port: +form.get('port'), enabled: form.get('enabled') === 'on', host_key: form.get('host_key')})});
 }, ['dashboard', 'hosts', 'jobs']);
@@ -4868,27 +4908,39 @@ $('#close-dialog').onclick = () => { state.liveRunId = null; state.liveLogOffset
 $('#log-dialog').addEventListener('close', () => document.body.classList.remove('run-dialog-open'));
 $('#close-entity-edit-dialog').onclick = () => closeEntityEditDialog();
 $('#entity-edit-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeEntityEditDialog(); });
-$('#entity-edit-dialog').addEventListener('close', () => { if (state.entityEditForm) closeEntityEditDialog(); });
+$('#entity-edit-dialog').addEventListener('close', (event) => {
+  if (!event.currentTarget.open && state.entityEditForm) closeEntityEditDialog();
+});
 $('#stop-live-run').onclick = (event) => { const runId = Number(event.currentTarget.dataset.runId || state.liveRunId || 0); if (runId) cancelExecution(runId, event.currentTarget); };
 $('#scan-host-key').onclick = async (event) => {
   const form = $('#host-form'); const address = form.elements.address.value.trim(); const port = +form.elements.port.value;
-  if (!address) return toast('Adresse zuerst eingeben', true);
+  if (!address) return form.elements.address.reportValidity();
   const release = markButtonBusy(event.currentTarget, 'Fingerprint wird gelesen …');
   form.elements.host_key.value = '';
   clearPendingHostKey('SSH-Fingerprint wird vom Gerät abgerufen …');
+  const revision = hostScanRevision;
+  const stillCurrent = () => revision === hostScanRevision && form.elements.address.value.trim() === address && +form.elements.port.value === port;
   $('#host-fingerprint-box').classList.add('pending');
   try {
     const result = await api('/hosts/scan-key', {method: 'POST', body: JSON.stringify({address, port})});
-    showPendingHostKey(result.host_key, result.fingerprint);
+    if (stillCurrent()) showPendingHostKey(result.host_key, result.fingerprint);
   } catch (error) {
+    if (!stillCurrent()) return;
     clearPendingHostKey(`Prüfung fehlgeschlagen: ${error.message}`);
     $('#host-fingerprint-box').classList.add('error');
-    toast(error.message, true);
+    $('#host-fingerprint-box').scrollIntoView({block: 'nearest'});
   } finally { release(); }
 };
 $('#accept-host-key').onclick = acceptPendingHostKey;
 $('#discard-host-key').onclick = () => { $('#host-form').elements.host_key.value = ''; clearPendingHostKey(); };
-['address', 'port'].forEach((name) => $('#host-form').elements[name].addEventListener('input', () => { $('#host-form').elements.host_key.value = ''; clearPendingHostKey(); }));
+['address', 'port'].forEach((name) => $('#host-form').elements[name].addEventListener('input', () => {
+  const form = $('#host-form');
+  form.elements.host_key.value = '';
+  if (form.elements.id.value) {
+    clearPendingHostKey('Adresse oder Port geändert. Bitte SSH-Fingerprint erneut prüfen und bestätigen.');
+    $('#host-fingerprint-box').classList.add('pending');
+  } else clearPendingHostKey();
+}));
 $('#cancel-host-edit').onclick = () => state.entityEditForm === $('#host-form') ? closeEntityEditDialog() : resetHostForm();
 $('#cancel-host-ssh-action-edit').onclick = resetHostSshActionForm;
 $('#cancel-repo-edit').onclick = () => state.entityEditForm === $('#repo-form') ? closeEntityEditDialog() : resetRepositoryForm();
@@ -5204,6 +5256,7 @@ applyTheme(document.documentElement.dataset.theme || 'light', false);
 window.BBMI18n?.setLanguage?.(currentLanguage(), false);
 
 async function logout(callServer = true) {
+  leaveEditView(null);
   closeArchiveBrowser();
   stopViewRefresh();
   refreshInitialized = false;

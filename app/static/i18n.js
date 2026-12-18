@@ -1007,6 +1007,7 @@
       "SSH-Fingerprint bestätigt": "SSH fingerprint accepted",
       "SSH-Fingerprint muss geprüft werden.": "SSH fingerprint must be verified.",
       "SSH-Fingerprint wird vom Gerät abgerufen …": "Retrieving SSH fingerprint from device …",
+      "Adresse oder Port geändert. Bitte SSH-Fingerprint erneut prüfen und bestätigen.": "Address or port changed. Verify and confirm the SSH fingerprint again.",
       "SSH-Fingerprint zuerst prüfen": "Verify SSH fingerprint first",
       "Schlüssel erneuert. Der neue öffentliche Schlüssel muss jetzt auf allen Geräten hinterlegt werden.": "Key rotated. The new public key must now be installed on every device.",
       "Separater BLAKE2b-Schlüssel. Beim Import muss der vorhandene Borg-Keyfile-Inhalt angegeben werden.": "Separate BLAKE2b key. Import requires the existing Borg keyfile content.",

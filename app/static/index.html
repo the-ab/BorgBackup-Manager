@@ -599,7 +599,7 @@
 </dialog>
 <dialog class="entity-edit-dialog" id="entity-edit-dialog">
 <div class="panel-head entity-edit-dialog-head"><div><p class="eyebrow">Bearbeitung</p><h2 id="entity-edit-dialog-title">Eintrag bearbeiten</h2></div><button class="secondary" id="close-entity-edit-dialog" type="button">Schließen</button></div>
-<div class="entity-edit-dialog-body" id="entity-edit-dialog-body"></div>
+<div class="entity-edit-dialog-body" id="entity-edit-dialog-body"><div id="entity-edit-error" role="alert" tabindex="-1" class="persistent-error hidden"></div></div>
 </dialog>
 <dialog class="run-dialog" id="log-dialog">
 <div class="panel-head run-dialog-head"><div class="run-dialog-title"><p class="eyebrow">Ausführung</p><h2>Ausführungsdetails</h2><span id="log-live-state"></span></div><div class="run-dialog-head-actions"><div class="run-dialog-head-buttons"><span class="run-dialog-stop-slot" id="stop-live-run-slot"><button aria-hidden="true" class="danger run-dialog-stop-button" disabled id="stop-live-run" tabindex="-1" type="button">Job stoppen</button></span><button class="secondary run-dialog-close-button" id="close-dialog" type="button">Schließen</button></div><div class="run-dialog-head-live-data"><div class="client-network-chip hidden" id="client-network-live" title="Aktuelle Netzwerkinterfaces des Backup-Clients"></div><div class="bbm-network-chip hidden" id="bbm-network-live" title="Gesamtverkehr des BorgBackup-Manager-Containers"></div></div></div></div>
