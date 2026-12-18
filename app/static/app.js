@@ -228,17 +228,6 @@ function sortArchivesNewestFirst(archives) {
   });
 }
 
-function formatDuration(seconds) {
-  if (seconds == null) return '–';
-  if (seconds < 60) return `${seconds} s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  if (minutes < 60) return `${minutes} min ${rest} s`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours} h ${minutes % 60} min`;
-}
-
-
 const WEEKDAY_LABELS = {mon: 'Mo', tue: 'Di', wed: 'Mi', thu: 'Do', fri: 'Fr', sat: 'Sa', sun: 'So'};
 
 function splitSchedules(value) {
@@ -665,7 +654,7 @@ function markButtonBusy(button, label = 'Wird ausgeführt …') {
   return () => {
     button.disabled = originalDisabled;
     button.classList.remove('action-busy');
-    button.textContent = originalText;
+    if (button.textContent === label || button.textContent === window.BBMI18n?.translateMessage(label)) button.textContent = originalText;
   };
 }
 
@@ -743,8 +732,88 @@ function syncSystemWorkspaceNavigation(view = hashView()) {
   });
 }
 
-function goToView(view, updateHash = true, preferredArchive = '') {
+// Only explicit navigation ends an edit. Polling, saving and internal actions
+// (including a prepared archive selection) must not clear the current form.
+let viewRevision = 0;
+function resetDepartingView(nextView, reselect = false) {
+  const previous = $('.view.active')?.id?.slice(5);
+  if (!previous || (previous === nextView && !reselect)) return;
+  viewRevision++;
+  if (state.entityEditForm) closeEntityEditDialog({reset: false, restoreScroll: false});
+  dirtyViews.delete(previous);
+  hideToast();
+  switch (previous) {
+    case 'hosts':
+      resetHostForm();
+      resetHostSshActionForm();
+      break;
+    case 'repositories':
+      resetRepositoryForm();
+      $('#repository-folder-browser').classList.add('hidden');
+      $('#repository-discovery-list').replaceChildren();
+      $('#repository-browser-list').replaceChildren();
+      break;
+    case 'jobs':
+      resetJobForm();
+      state.openJobActions.clear();
+      renderJobs();
+      break;
+    case 'schedules': resetScheduleForm(); break;
+    case 'users': resetUserForm(); break;
+    case 'runs':
+      state.runSelection.clear();
+      updateRunSelectionControls();
+      break;
+    case 'archives':
+      closeArchiveBrowser();
+      $('#archive-diff-content-only').checked = $('#archive-diff-content-only').defaultChecked;
+      markArchivesStale();
+      break;
+    case 'restore': {
+      const form = $('#restore-form');
+      state.restoreArchiveRequest = null;
+      form.reset();
+      form.elements.archive.replaceChildren();
+      form.elements.target_host_id.value = '';
+      delete form.dataset.destinationMode;
+      $('#restore-status').classList.add('hidden');
+      toggleRestoreDestination();
+      renderRestoreTargets();
+      break;
+    }
+    case 'settings':
+      state.excludeTemplateDrafts = null;
+      $('#settings-form').reset();
+      renderSettings();
+      break;
+    case 'notifications':
+      $('#notification-form').reset();
+      $('#notification-form-status').classList.add('hidden');
+      renderNotifications();
+      break;
+    case 'profile':
+      $('#profile-password-form').reset();
+      $('#profile-preferences-form').reset();
+      break;
+    case 'backups':
+      $$('#view-backups form').forEach(form => form.reset());
+      state.clientCacheInventory = null;
+      $('#client-cache-restore-list').replaceChildren();
+      $('#cache-backup-client-hosts').selectedIndex = -1;
+      for (const id of ['backup-restore-status', 'client-cache-restore-status', 'backup-upload-status']) {
+        $('#' + id).classList.add('hidden');
+      }
+      toggleCacheBackupEncryption();
+      renderCacheBackupHostOptions();
+      updateCacheRestoreControls();
+      break;
+    case 'diagnostics': resetSystemDiagnostics(); break;
+  }
+}
+
+function goToView(view, updateHash = true, preferredArchive = '', reselect = false) {
   if (!validView(view)) view = 'dashboard';
+  resetDepartingView(view, reselect);
   if (view === 'runs' && updateHash) setRunFilter('all');
   const systemView = isSystemView(view);
   const sidebarView = systemView ? 'settings' : view;
@@ -798,7 +867,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.5.1`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.5.2`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -1002,11 +1071,18 @@ function stopViewRefresh() {
 function requestViewRefresh() {
   if ((!refreshInitialized && !refreshController) || !state.currentUser || document.hidden) return;
   stopViewRefresh();
-  state.refreshTimer = setTimeout(() => loadAll(true), 0);
+  state.refreshTimer = setTimeout(() => loadAll(false), 0);
+}
+
+function clearDisplayedRestoreRate() {
+  if (state.liveRunId == null) return;
+  const value = $('#log-dialog [data-restore-rate]');
+  if (value) value.textContent = '–';
 }
 
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    clearDisplayedRestoreRate();
     stopViewRefresh();
     clearTimeout(state.systemHealthTimer);
     clearTimeout(state.headerNetworkTimer);
@@ -1028,17 +1104,18 @@ for (const event of ['input', 'change']) {
 }
 
 async function loadRunsOnly() {
+  const revision = viewRevision;
   const filter = state.runFilter;
   try {
     const [runs, activeRuns] = await Promise.all([
       api(`/runs?status=${encodeURIComponent(filter)}`),
       api('/runs?status=active&limit=100'),
     ]);
-    if (filter !== state.runFilter) return;
+    if (revision !== viewRevision || filter !== state.runFilter) return;
     state.runs = runs;
     setActiveRuns(activeRuns);
     renderRuns();
-  } catch (error) { toast(error.message, true); }
+  } catch (error) { if (revision === viewRevision) toast(error.message, true); }
 }
 
 
@@ -1047,6 +1124,7 @@ async function performAreaRefresh(areas, message = 'Änderungen werden übernomm
   if (!requested.size) return;
   setSyncState(message, 'pending', true);
   const active = hashView();
+  const revision = viewRevision;
   const runFilter = state.runFilter;
   const requests = [];
   const add = (name, promise) => requests.push(promise.then((value) => [name, value]));
@@ -1066,6 +1144,7 @@ async function performAreaRefresh(areas, message = 'Änderungen werden übernomm
   if (requested.has('notifications') && state.currentUser?.role === 'admin') { add('notifications', api('/notifications/settings')); add('notificationDeliveries', api('/notifications/deliveries?limit=100')); }
 
   const values = Object.fromEntries(await Promise.all(requests));
+  if (revision !== viewRevision) return;
   if (runFilter !== state.runFilter) delete values.runs;
   if ('dashboard' in values) state.dashboard = values.dashboard;
   if ('hosts' in values) state.hosts = values.hosts;
@@ -1092,9 +1171,9 @@ async function performAreaRefresh(areas, message = 'Änderungen werden übernomm
   if ('runs' in values) renderRuns();
   if ('backups' in values) renderBackups();
   if ('users' in values || 'security' in values) renderUsers();
-  if ('runStorage' in values && active === 'settings') renderSettings();
+  if ('runStorage' in values && active === 'settings' && !dirtyViews.has('settings')) renderSettings();
   if ('managerMounts' in values || 'archiveMountCapability' in values) { renderManagerArchiveMounts(); if (state.archiveData) renderArchives(); }
-  if ('notifications' in values || 'notificationDeliveries' in values) renderNotifications();
+  if (('notifications' in values || 'notificationDeliveries' in values) && !dirtyViews.has('notifications')) renderNotifications();
   if (['hosts', 'repositories', 'jobs'].some((area) => requested.has(area))) fillSelects(active);
   setSyncState(`Aktualisiert · ${new Date().toLocaleTimeString(currentLocale())}`, 'success');
 }
@@ -1134,8 +1213,9 @@ async function pollRun(runId) {
       state.liveLogRequestPending = true;
       ownsLiveRequest = true;
     }
+    const measureRestore = requestLiveLog && $('#log-dialog').dataset.action === 'restore';
     const liveQuery = requestLiveLog
-      ? `?live=true&log_offset=${requestedOffset}`
+      ? `?live=true&log_offset=${requestedOffset}${measureRestore ? '&restore_rate=true' : ''}`
       : '?include_details=false';
     let run = await api('/runs/' + runId + liveQuery);
     updateActiveRun(run);
@@ -1174,6 +1254,7 @@ async function pollRun(runId) {
     setSyncState(`Ausführung #${runId} ${label}`, good ? 'success' : 'error');
     toast(`Ausführung #${runId} ${label}`, !good, good ? null : 6000);
   } catch (error) {
+    if (ownsLiveRequest && state.liveLogSession === liveSession) clearDisplayedRestoreRate();
     tracker.timer = setTimeout(() => pollRun(runId), 1500);
     setSyncState(`Status von Ausführung #${runId} wird erneut abgefragt …`, 'pending', true);
   } finally {
@@ -1346,7 +1427,7 @@ function renderRepos() {
   const visibleRepositories = state.repos.filter((repo) => {
     if (!repositoryQuery) return true;
     const repositoryType = repo.managed ? 'verwaltet managed' : 'extern external ssh';
-    const searchable = [repo.id, repo.name, repo.location, repo.encryption_mode, repositoryType]
+    const searchable = [repo.id, repo.name, repo.location, repo.backup_ssh_endpoint, repo.encryption_mode, repositoryType]
       .map((value) => String(value ?? '')).join(' ').toLocaleLowerCase(currentLocale());
     return searchable.includes(repositoryQuery);
   });
@@ -1409,7 +1490,7 @@ function renderRepos() {
       <td data-label="Status / ID" class="repo-status-cell"><div class="repo-status-id"><span class="badge ${status.className}">${status.label}</span><code title="Manager-Repository-ID">#${repo.id}</code></div>${errorInfo}</td>
       <td data-label="Belegung" class="repo-storage-cell">${storageInfo}</td>
       <td data-label="Repository"><button class="entity-link" ${bbmAction('editRepository', repo.id)}>${esc(repo.name)}</button><small>${repo.managed ? 'verwaltet' : 'extern'} · ${esc(repo.encryption_mode)}</small>${keyInfo}${guardInfo}</td>
-      <td data-label="Pfad/Zugriff"><code class="repo-location">${esc(repo.location)}</code><small>${repo.managed ? 'direkt im Manager-Container' : 'Managerzugriff per SSH'}</small></td>
+      <td data-label="Pfad/Zugriff"><code class="repo-location">${esc(repo.location)}</code>${repo.managed && repo.backup_ssh_endpoint ? `<small>Backup-SSH <code>${esc(repo.backup_ssh_endpoint)}</code></small>` : ''}<small>${repo.managed ? 'direkt im Manager-Container' : 'Managerzugriff per SSH'}</small></td>
       <td data-label="Nutzung">${jobs.length} Job(s)<small>${hosts} Gerät(e)</small></td>
       <td data-label="Größe" class="repo-size-cell">${sizeInfo}</td>
       <td data-label="Aktionen"><div class="table-actions repo-table-actions">${initButton}<button class="secondary" ${bbmAction('testRepository', repo.id)} ${repo.enabled ? '' : 'disabled'}>Verbindung prüfen</button>${locationButton}${cacheButton}${!repo.managed && repo.external_ssh_public_key ? `<button class="secondary" ${bbmAction('copyRepositoryPublicKey', repo.id)}>Public Key</button>` : ''}${sizeButton}${compactButton}<button class="secondary" ${bbmAction('openRepositoryArchives', repo.id)} ${repositoryReady ? '' : 'disabled'}>Archive</button><button class="secondary" ${bbmAction('editRepository', repo.id)}>Bearbeiten</button><button class="${repo.enabled ? 'danger ghost' : 'secondary'}" ${bbmAction('setRepositoryEnabled', repo.id, !repo.enabled)}>${repo.enabled ? 'Deaktivieren' : 'Aktivieren'}</button><button class="danger ghost" ${bbmAction('removeEntity', 'repositories', repo.id)}>Löschen</button></div></td>
@@ -1559,8 +1640,49 @@ function toggleJobActions(id) {
 
 
 
-function selectedNumberValues(select) {
-  return [...select.selectedOptions].map((option) => Number(option.value)).filter((value) => Number.isInteger(value) && value > 0);
+function scheduleChoiceIds(list) {
+  return [...list.querySelectorAll('input:checked')].map((box) => Number(box.value));
+}
+
+function updateScheduleCount(list) {
+  const count = list.querySelectorAll('input:checked').length;
+  list.closest('fieldset').querySelector('legend span').textContent = `${count} ausgewählt`;
+}
+
+function renderScheduleChoices(list, name, entries, emptyText, ids = scheduleChoiceIds(list)) {
+  const selected = new Set(ids);
+  const scroll = ids.length ? list.scrollTop : 0;
+  const focused = list.contains(document.activeElement) ? document.activeElement.value : null;
+  list.innerHTML = entries.map(({id, name: label, detail}) =>
+    `<label class="check"><input type="checkbox" name="${name}" value="${id}"><span data-i18n-skip>${esc(label)}${detail ? ` <small>· ${esc(detail)}</small>` : ''}</span></label>`
+  ).join('') || `<p class="hint">${esc(emptyText)}</p>`;
+  for (const box of list.querySelectorAll('input')) {
+    box.checked = selected.has(Number(box.value));
+    if (box.value === focused) box.focus({preventScroll: true});
+  }
+  list.scrollTop = scroll;
+  updateScheduleCount(list);
+}
+
+function fillScheduleChoices(schedule) {
+  const hosts = state.hosts.map(({id, name, address}) => ({id, name, detail: address}));
+  const jobs = state.jobs.map(({id, name, repository_id, host_id}) => ({
+    id, name, detail: jobTargetLabel(repository_id, host_id),
+  }));
+  renderScheduleChoices($('#schedule-host-options'), 'target_host_ids', hosts, 'Noch keine Geräte angelegt.', schedule?.target_host_ids);
+  renderScheduleChoices($('#schedule-job-options'), 'target_job_ids', jobs, 'Noch keine Backup-Jobs angelegt.', schedule?.target_job_ids);
+}
+
+function scheduleTargets(form) {
+  const mode = form.elements.target_mode.value;
+  const hosts = mode === 'hosts' ? scheduleChoiceIds(form.querySelector('#schedule-host-options')) : [];
+  const jobs = mode === 'jobs' ? scheduleChoiceIds(form.querySelector('#schedule-job-options')) : [];
+  if (mode === 'hosts' && !hosts.length) throw new Error('Mindestens ein Gerät auswählen');
+  if (mode === 'jobs' && !jobs.length) throw new Error('Mindestens einen Backup-Job auswählen');
+  return {
+    target_mode: mode, target_host_ids: hosts, target_job_ids: jobs,
+    target_repository_id: mode === 'repository' ? Number(form.elements.target_repository_id.value) || null : null,
+  };
 }
 
 function toggleScheduleTarget() {
@@ -1624,6 +1746,7 @@ function resetScheduleForm() {
   form.elements.target_mode.value = 'hosts';
   $('#schedule-form-title').textContent = 'Zentralen Zeitplan erstellen';
   $('#cancel-schedule-edit').classList.add('hidden');
+  fillScheduleChoices({target_host_ids: [], target_job_ids: []});
   setScheduleEditor(null);
   toggleScheduleTarget();
 }
@@ -1637,9 +1760,8 @@ function editSchedule(id) {
   form.elements.target_mode.value = schedule.target_mode;
   form.elements.parallel_limit.value = String(schedule.parallel_limit || 0);
   form.elements.enabled.checked = schedule.enabled;
-  [...form.elements.target_host_ids.options].forEach((option) => { option.selected = schedule.target_host_ids.includes(Number(option.value)); });
+  fillScheduleChoices(schedule);
   form.elements.target_repository_id.value = schedule.target_repository_id || '';
-  [...form.elements.target_job_ids.options].forEach((option) => { option.selected = schedule.target_job_ids.includes(Number(option.value)); });
   setScheduleEditor(schedule.expressions);
   toggleScheduleTarget();
   $('#schedule-form-title').textContent = 'Zeitplan bearbeiten';
@@ -1703,22 +1825,25 @@ function replaceOptions(select, html) {
   else if ([...select.options].some((option) => selected.has(option.value))) select.value = [...selected][0];
 }
 
+function jobTargetLabel(repositoryId, hostId) {
+  const repo = state.repos.find((item) => item.id === repositoryId);
+  const host = state.hosts.find((item) => item.id === hostId);
+  return `${repo?.name || '?'} · ${host?.name || '?'}`;
+}
+
 function fillSelects(skipView = null) {
   const hosts = state.hosts.map((item) => `<option value="${item.id}">${esc(item.name)}</option>`).join('');
   const repos = state.repos.map((item) => `<option value="${item.id}">${esc(item.name)}</option>`).join('');
-  const jobs = state.jobs.map((job) => {
-    const repo = state.repos.find((item) => item.id === job.repository_id);
-    const host = state.hosts.find((item) => item.id === job.host_id);
-    return `<option value="${job.id}">${esc(job.name)} · ${esc(repo?.name || '?')} · ${esc(host?.name || '?')}</option>`;
-  }).join('');
+  const jobs = state.jobs.map((job) =>
+    `<option value="${job.id}">${esc(job.name)} · ${esc(jobTargetLabel(job.repository_id, job.host_id))}</option>`
+  ).join('');
   if (skipView !== 'jobs' && !dirtyViews.has('jobs')) {
     $$('select[name=host_id]').forEach((select) => replaceOptions(select, hosts));
     $$('select[name=repository_id]').forEach((select) => replaceOptions(select, repos));
   }
   if (skipView !== 'schedules' && !dirtyViews.has('schedules')) {
-    replaceOptions($('#schedule-form select[name=target_host_ids]'), hosts);
+    fillScheduleChoices();
     replaceOptions($('#schedule-form select[name=target_repository_id]'), repos);
-    replaceOptions($('#schedule-form select[name=target_job_ids]'), jobs);
   }
   if (skipView !== 'restore' && !dirtyViews.has('restore')) {
     const job = $('#restore-form').elements.job_id;
@@ -3141,7 +3266,11 @@ function renderRestoreProgress(run, active) {
   const remainingBytes = Math.max(0, totalBytes - processedBytes);
   const percent = progress.percent == null ? null : Number(progress.percent);
   const eta = progress.eta_seconds == null ? null : Number(progress.eta_seconds);
-  const speed = Math.max(0, Number(progress.bytes_per_second || 0));
+  const current = active && !document.hidden && phase === 'restoring' ? progress.current_bytes_per_second : null;
+  const average = progress.average_bytes_per_second ?? progress.bytes_per_second;
+  const rateHint = english
+    ? 'Estimated from the Borg process on the destination over the last 10 seconds. Available while this dialog is visible on supported systems.'
+    : 'Geschätzte Schreibrate des Borg-Prozesses am Ziel über die letzten 10 Sekunden. Auf unterstützten Systemen bei sichtbarem Dialog verfügbar.';
   const filesLabel = totalFiles > 0
     ? `${processedFiles.toLocaleString(currentLocale())} / ${totalFiles.toLocaleString(currentLocale())}`
     : processedFiles.toLocaleString(currentLocale());
@@ -3157,15 +3286,16 @@ function renderRestoreProgress(run, active) {
   const etaLabel = Number.isFinite(eta) && eta >= 0
     ? `${english ? 'approx.' : 'ca.'} ${formatDuration(eta)}`
     : (english ? 'not calculable yet' : 'noch nicht berechenbar');
-  const speedLabel = speed > 0 ? `${formatBytes(speed)}/s` : '–';
+  const rateLabel = (value) => Number.isFinite(value) && value >= 0 ? `${formatBytes(value)}/s` : '–';
   box.innerHTML = `
     <div class="backup-progress-head"><strong>${english ? 'Restore progress' : 'Restore-Fortschritt'}</strong><span>${esc(percentLabel)}</span></div>
     ${progressTag}
-    <div class="backup-progress-grid">
+    <div class="backup-progress-grid restore-progress-grid">
       <div><span>${english ? 'Files / objects' : 'Dateien / Objekte'}</span><strong>${esc(filesLabel)}</strong></div>
       <div><span>${english ? 'Processed size' : 'Verarbeitete Größe'}</span><strong>${esc(sizeLabel)}</strong></div>
       <div><span>${english ? 'Remaining size' : 'Verbleibende Größe'}</span><strong>${totalBytes > 0 ? esc(formatBytes(remainingBytes)) : '–'}</strong></div>
-      <div><span>${english ? 'Current rate' : 'Aktuelle Rate'}</span><strong>${esc(speedLabel)}</strong></div>
+      <div title="${esc(rateHint)}"><span>${english ? 'Current rate' : 'Aktuelle Rate'} (10 s)</span><strong data-restore-rate>${esc(rateLabel(current))}</strong></div>
+      <div><span>${english ? 'Average rate' : 'Durchschnittliche Rate'}</span><strong>${esc(rateLabel(average > 0 ? average : null))}</strong></div>
       <div class="backup-progress-eta"><span>${english ? 'Remaining estimate' : 'Restzeitschätzung'}</span><strong>${esc(etaLabel)}</strong></div>
     </div>
     <div class="backup-progress-path"><span>${english ? 'Phase' : 'Phase'}</span><strong>${esc(phaseLabels[phase] || phase)}</strong></div>
@@ -3173,6 +3303,7 @@ function renderRestoreProgress(run, active) {
 }
 
 function renderRunDialog(run, {appendLog = false} = {}) {
+  $('#log-dialog').dataset.action = run.action;
   $('#log-dialog h2').textContent = `${run.job_name || 'Repository-Verwaltung'} · ${runActionLabel(run.action)}`;
   $('#log-content').classList.toggle('archive-diff-output', run.action === 'diff-archives');
   // An incremental response may intentionally contain no new file bytes. In
@@ -3336,7 +3467,12 @@ async function showRun(id) {
     if (run.log_offset != null) state.liveLogOffset = Number(run.log_offset);
     $('#log-dialog').showModal();
     document.body.classList.add('run-dialog-open');
-    if (activeRunStatus(run.status)) watchRunCompletion(runId, {areas: ['dashboard', 'runs']});
+    if (activeRunStatus(run.status)) {
+      // Start polling after the opening request has released its pending flag.
+      queueMicrotask(() => {
+        if (state.liveLogSession === liveSession) watchRunCompletion(runId, {areas: ['dashboard', 'runs']});
+      });
+    }
   } catch (error) { toast(error.message, true); }
   finally {
     if (state.liveLogSession === liveSession) state.liveLogRequestPending = false;
@@ -3419,7 +3555,10 @@ async function cleanupRunHistory(mode) {
   } catch (error) { toast(error.message, true); }
 }
 
+let hostScanRevision = 0;
+
 function clearPendingHostKey(message = 'Der Hostschlüssel muss vor dem Speichern bestätigt werden.') {
+  hostScanRevision++;
   const form = $('#host-form');
   form.dataset.pendingHostKey = '';
   form.dataset.pendingFingerprint = '';
@@ -3456,9 +3595,10 @@ function acceptPendingHostKey() {
 function entityEditResetActiveForm() {
   const form = state.entityEditForm;
   if (!form) return;
-  if (form.id === 'host-form') resetHostForm();
-  else if (form.id === 'repo-form') resetRepositoryForm();
-  else if (form.id === 'job-form') resetJobForm();
+  // A control named "id" shadows HTMLFormElement.id in browsers.
+  if (form === $('#host-form')) resetHostForm();
+  else if (form === $('#repo-form')) resetRepositoryForm();
+  else if (form === $('#job-form')) resetJobForm();
 }
 
 function restoreEntityEditForm() {
@@ -3470,14 +3610,16 @@ function restoreEntityEditForm() {
   state.entityEditPlaceholder = null;
 }
 
-function closeEntityEditDialog({reset = true} = {}) {
+function closeEntityEditDialog({reset = true, restoreScroll = true} = {}) {
   const dialog = $('#entity-edit-dialog');
   const scrollY = state.entityEditScrollY;
   if (reset) entityEditResetActiveForm();
   restoreEntityEditForm();
   if (dialog?.open) dialog.close();
   document.body.classList.remove('entity-edit-dialog-open');
-  requestAnimationFrame(() => window.scrollTo({top: scrollY, behavior: 'auto'}));
+  if (restoreScroll) requestAnimationFrame(() => {
+    if (!state.entityEditForm) window.scrollTo({top: scrollY, behavior: 'auto'});
+  });
 }
 
 function openEntityEditDialog(form, title) {
@@ -3492,11 +3634,14 @@ function openEntityEditDialog(form, title) {
   state.entityEditPlaceholder = placeholder;
   form.classList.add('entity-edit-form-active');
   $('#entity-edit-dialog-title').textContent = title;
+  $('#entity-edit-error').classList.add('hidden');
   $('#entity-edit-dialog-body').appendChild(form);
   const dialog = $('#entity-edit-dialog');
   if (!dialog.open) dialog.showModal();
   document.body.classList.add('entity-edit-dialog-open');
-  requestAnimationFrame(() => form.querySelector('input:not([type="hidden"]), select, textarea, button')?.focus({preventScroll: true}));
+  requestAnimationFrame(() => {
+    if (state.entityEditForm === form) form.elements.name?.focus({preventScroll: true});
+  });
 }
 
 function resetHostForm() {
@@ -3567,6 +3712,7 @@ async function deleteHostSshAction(id) {
 
 function resetRepositoryForm() {
   const form = $('#repo-form'); form.reset(); form.elements.id.value = ''; form.elements.import_directory.value = '';
+  form.elements.managed.options[0].textContent = 'Verwaltet – neues Repository im eingebundenen Speicher';
   form.elements.managed.disabled = false; form.elements.encryption_mode.disabled = false; form.elements.generate_external_ssh_key.checked = true; form.elements.scan_external_host_key.checked = true; form.elements.external_ssh_private_key.value = ''; form.elements.external_known_hosts.value = '';
   form.elements.storage_guard_mode.value = 'inherit'; form.elements.storage_guard_threshold_percent.value = ''; form.dataset.lastManagedMode = 'true';
   form.elements.borg_server_version.querySelector('option[value=""]').hidden = true;
@@ -3581,16 +3727,21 @@ function editRepository(id) {
   const form = $('#repo-form');
   form.elements.id.value = repo.id; form.elements.import_directory.value = ''; form.elements.name.value = repo.name;
   form.elements.managed.value = String(repo.managed); form.elements.location.value = repo.managed ? '' : repo.location;
+  form.elements.backup_ssh_endpoint.value = repo.backup_ssh_endpoint || '';
   form.elements.restore_ssh_endpoint.value = repo.restore_ssh_endpoint || '';
   const serverVersion = form.elements.borg_server_version;
   const customBorgPath = !repo.managed && repo.borg_server_version === null;
   serverVersion.querySelector('option[value=""]').hidden = !customBorgPath;
   serverVersion.value = customBorgPath ? '' : (repo.borg_server_version ?? 'default');
   form.elements.encryption_mode.value = repo.encryption_mode; form.elements.passphrase.value = ''; form.elements.keyfile.value = ''; form.elements.external_ssh_private_key.value = ''; form.elements.external_known_hosts.value = '';
-  form.elements.generate_external_ssh_key.checked = false; form.elements.scan_external_host_key.checked = false;
+  form.elements.convert_to_external.checked = false;
+  form.elements.generate_external_ssh_key.checked = repo.managed;
+  form.elements.scan_external_host_key.checked = repo.managed;
   form.elements.storage_guard_mode.value = repo.storage_guard_enabled == null ? 'inherit' : (repo.storage_guard_enabled ? 'enabled' : 'disabled');
   form.elements.storage_guard_threshold_percent.value = repo.storage_guard_threshold_percent ?? '';
-  form.elements.managed.disabled = true; form.elements.encryption_mode.disabled = repo.repository_present;
+  form.elements.managed.options[0].textContent = 'Verwaltet';
+  form.elements.managed.disabled = !repo.managed;
+  form.elements.encryption_mode.disabled = repo.repository_present || repo.initialized;
   const keyInfo = $('#repo-manager-key-info');
   if (!repo.managed && repo.external_ssh_public_key) {
     keyInfo.classList.remove('hidden');
@@ -3613,13 +3764,15 @@ function prepareRepositoryImport(directoryName, suggestedName) {
 }
 
 async function discoverRepositories() {
+  const revision = viewRevision;
   const box = $('#repository-discovery-list');
   box.innerHTML = '<div class="empty">Repository-Verzeichnis wird durchsucht …</div>';
   try {
     const candidates = await api('/repositories/discover');
+    if (revision !== viewRevision) return;
     box.innerHTML = candidates.length ? candidates.map((item) => `<div class="entity"><div><h3>${esc(item.directory_name)}</h3><p>${esc(item.path)}</p><p>${item.repository_id ? 'Repository-ID: ' + esc(item.repository_id) : 'Borg-Konfiguration erkannt'}</p></div><div class="actions"><button data-import-directory="${esc(item.directory_name)}" data-import-name="${esc(item.suggested_name)}">Einbinden</button></div></div>`).join('') : '<div class="empty">Keine noch nicht registrierten Borg-Repositories gefunden.</div>';
     $$('[data-import-directory]').forEach((button) => button.onclick = () => prepareRepositoryImport(button.dataset.importDirectory, button.dataset.importName));
-  } catch (error) { box.innerHTML = `<div class="empty error">${esc(error.message)}</div>`; }
+  } catch (error) { if (revision === viewRevision) box.innerHTML = `<div class="empty error">${esc(error.message)}</div>`; }
 }
 
 function repositoryBrowserSuggestedName(path) {
@@ -3628,12 +3781,14 @@ function repositoryBrowserSuggestedName(path) {
 }
 
 async function browseRepositoryDirectories(path = '') {
+  const revision = viewRevision;
   const panel = $('#repository-folder-browser');
   const list = $('#repository-browser-list');
   panel.classList.remove('hidden');
   list.innerHTML = '<div class="empty">Verzeichnisinhalt wird geladen …</div>';
   try {
     const data = await api(`/repositories/browse?path=${encodeURIComponent(path)}`);
+    if (revision !== viewRevision) return;
     state.repositoryBrowserPath = data.path || '';
     $('#repository-browser-path').textContent = `/repositories${data.path ? '/' + data.path : ''}`;
     const up = $('#repository-browser-up');
@@ -3660,18 +3815,25 @@ async function browseRepositoryDirectories(path = '') {
       prepareRepositoryImport(selected, repositoryBrowserSuggestedName(selected));
       panel.classList.add('hidden');
     });
-  } catch (error) { list.innerHTML = `<div class="empty error">${esc(error.message)}</div>`; }
+  } catch (error) { if (revision === viewRevision) list.innerHTML = `<div class="empty error">${esc(error.message)}</div>`; }
 }
 
 function toggleRepositoryMode() {
   const form = $('#repo-form');
   const managed = form.elements.managed.value === 'true';
+  const existingRepository = state.repos.find((item) => String(item.id) === String(form.elements.id.value));
+  const converting = Boolean(existingRepository?.managed && !managed);
+  if (existingRepository?.managed) {
+    form.elements.encryption_mode.disabled = converting || existingRepository.repository_present || existingRepository.initialized;
+    if (converting) form.elements.encryption_mode.value = existingRepository.encryption_mode;
+  }
   const mode = form.elements.encryption_mode.value;
   const unencrypted = mode === 'none';
   const editing = Boolean(form.elements.id.value);
   const importing = Boolean(form.elements.import_directory.value);
   $('#repo-external-fields').classList.toggle('hidden', managed);
   $('#repo-restore-ssh-fields').classList.toggle('hidden', !managed);
+  form.elements.backup_ssh_endpoint.disabled = !managed;
   form.elements.restore_ssh_endpoint.disabled = !managed;
   $('#repo-storage-guard-fields').classList.remove('hidden');
   $('#repo-storage-guard-help').classList.remove('hidden');
@@ -3686,7 +3848,10 @@ function toggleRepositoryMode() {
   }
   form.dataset.lastManagedMode = String(managed);
   $('#repo-passphrase-field').classList.toggle('hidden', unencrypted);
-  const existingRepository = state.repos.find((item) => String(item.id) === String(form.elements.id.value));
+  $('#repo-conversion').classList.toggle('hidden', !converting);
+  form.elements.convert_to_external.disabled = !converting;
+  form.elements.convert_to_external.required = converting;
+  if (!converting) form.elements.convert_to_external.checked = false;
   const needsKeyfile = mode.startsWith('keyfile') && (importing || !managed) && !(editing && existingRepository?.has_keyfile);
   $('#repo-keyfile-field').classList.toggle('hidden', !mode.startsWith('keyfile') || (editing && existingRepository?.has_keyfile));
   form.elements.location.required = !managed;
@@ -3778,6 +3943,18 @@ function editJob(id) {
 function bindForm(selector, handler, impacts) {
   $(selector).addEventListener('submit', async (event) => {
     event.preventDefault();
+    const editor = state.entityEditForm === event.target ? state.entityEditPlaceholder : null;
+    const revision = viewRevision;
+    const staleEditor = () => revision !== viewRevision || (editor && state.entityEditPlaceholder !== editor);
+    if (editor) $('#entity-edit-error').classList.add('hidden');
+    if (selector === '#host-form' && !event.target.elements.host_key.value) {
+      const pending = Boolean(event.target.dataset.pendingHostKey);
+      if (!pending && !$('#scan-host-key').disabled) $('#host-fingerprint').textContent = 'SSH-Fingerprint zuerst prüfen';
+      $('#host-fingerprint-box').classList.add('error');
+      $(pending ? '#accept-host-key' : '#scan-host-key').focus({preventScroll: true});
+      $('#host-fingerprint-box').scrollIntoView({block: 'center'});
+      return;
+    }
     const release = markButtonBusy(event.submitter, 'Wird gespeichert …');
     let busyReleased = false;
     setSyncState('Änderungen werden gespeichert …', 'pending', true);
@@ -3785,6 +3962,10 @@ function bindForm(selector, handler, impacts) {
       await handler(new FormData(event.target));
       release();
       busyReleased = true;
+      if (staleEditor()) {
+        await refreshAreas(impacts, 'Gespeicherte Änderungen werden angezeigt …');
+        return;
+      }
       dirtyViews.delete(hashView());
       const modalEdit = state.entityEditForm === event.target;
       if (modalEdit) closeEntityEditDialog({reset: false});
@@ -3795,13 +3976,20 @@ function bindForm(selector, handler, impacts) {
       else event.target.reset();
       await refreshAreas(impacts, 'Gespeicherte Änderungen werden angezeigt …');
       toast('Gespeichert');
-    } catch (error) { setSyncState('Speichern fehlgeschlagen', 'error'); toast(error.message, true); }
-    finally { if (!busyReleased) release(); }
+    } catch (error) {
+      setSyncState('Speichern fehlgeschlagen', 'error');
+      if (staleEditor()) return;
+      if (state.entityEditForm === event.target) {
+        const warning = $('#entity-edit-error');
+        warning.textContent = error.message;
+        warning.classList.remove('hidden');
+        warning.focus();
+      } else toast(error.message, true);
+    } finally { if (!busyReleased) release(); }
   });
 }
 
 bindForm('#host-form', (form) => {
-  if (!form.get('host_key')) throw new Error('SSH-Fingerprint zuerst prüfen');
   const id = form.get('id');
   return api(id ? `/hosts/${id}` : '/hosts', {method: id ? 'PUT' : 'POST', body: JSON.stringify({name: form.get('name'), address: form.get('address'), username: form.get('username'), port: +form.get('port'), enabled: form.get('enabled') === 'on', host_key: form.get('host_key')})});
 }, ['dashboard', 'hosts', 'jobs']);
@@ -3821,7 +4009,7 @@ bindForm('#repo-form', (form) => {
   const id = form.get('id');
   const importDirectory = form.get('import_directory');
   const existing = state.repos.find((item) => String(item.id) === String(id));
-  const managed = existing ? existing.managed : form.get('managed') === 'true';
+  const managed = existing && !existing.managed ? false : $('#repo-form').elements.managed.value === 'true';
   const encryption = existing && $('#repo-form').elements.encryption_mode.disabled ? existing.encryption_mode : form.get('encryption_mode');
   const guardMode = form.get('storage_guard_mode');
   const guardEnabled = guardMode === 'inherit' ? null : guardMode === 'enabled';
@@ -3829,19 +4017,21 @@ bindForm('#repo-form', (form) => {
   const fields = {
     name: form.get('name'), enabled: existing ? Boolean(existing.enabled) : true,
     encryption_mode: encryption, passphrase: form.get('passphrase') || null, keyfile: form.get('keyfile') || null,
+    backup_ssh_endpoint: managed || importDirectory ? (form.get('backup_ssh_endpoint')?.trim() || null) : undefined,
     restore_ssh_endpoint: managed || importDirectory ? (form.get('restore_ssh_endpoint')?.trim() || null) : undefined,
     storage_guard_enabled: guardEnabled, storage_guard_threshold_percent: guardThreshold,
   };
   if (importDirectory) return api('/repositories/import', {method: 'POST', body: JSON.stringify({...fields, directory_name: importDirectory})});
   return api(id ? `/repositories/${id}` : '/repositories', {method: id ? 'PUT' : 'POST', body: JSON.stringify({
     ...fields, managed, location: managed ? null : form.get('location'), passphrase_env: null,
+    convert_to_external: existing?.managed && !managed ? form.has('convert_to_external') : undefined,
     external_ssh_private_key: managed ? null : (form.get('external_ssh_private_key') || null),
     external_known_hosts: managed ? null : (form.get('external_known_hosts') || null),
     generate_external_ssh_key: !managed && form.get('generate_external_ssh_key') === 'on',
     scan_external_host_key: !managed && form.get('scan_external_host_key') === 'on',
     borg_server_version: managed ? undefined : (form.get('borg_server_version') || undefined),
   })});
-}, ['dashboard', 'repositories', 'jobs']);
+}, ['dashboard', 'repositories', 'jobs', 'hosts', 'schedules']);
 
 bindForm('#job-form', (form) => {
   const compression = form.get('compression') === 'custom' ? form.get('compression_custom').trim() : form.get('compression');
@@ -3861,24 +4051,23 @@ $('#schedule-form').onsubmit = async (event) => {
   const release = markButtonBusy(event.submitter, 'Wird gespeichert …');
   setSyncState('Zeitplan wird gespeichert …', 'pending', true);
   const form = event.target;
+  const revision = viewRevision;
   try {
     const expressions = buildScheduleExpressions();
     if (!expressions.length) throw new Error('Mindestens eine Ausführungszeit festlegen');
-    const mode = form.elements.target_mode.value;
     const payload = {
       name: form.elements.name.value.trim(),
       expressions: expressions.join(';'),
-      target_mode: mode,
-      target_host_ids: mode === 'hosts' ? selectedNumberValues(form.elements.target_host_ids) : [],
-      target_repository_id: mode === 'repository' ? Number(form.elements.target_repository_id.value) || null : null,
-      target_job_ids: mode === 'jobs' ? selectedNumberValues(form.elements.target_job_ids) : [],
+      ...scheduleTargets(form),
       parallel_limit: Number(form.elements.parallel_limit.value) || 0,
       enabled: form.elements.enabled.checked,
     };
     const id = form.elements.id.value;
     await api(id ? `/schedules/${id}` : '/schedules', {method: id ? 'PUT' : 'POST', body: JSON.stringify(payload)});
-    toast(id ? 'Zeitplan aktualisiert' : 'Zeitplan erstellt');
-    resetScheduleForm();
+    if (revision === viewRevision && form.elements.id.value === id) {
+      toast(id ? 'Zeitplan aktualisiert' : 'Zeitplan erstellt');
+      resetScheduleForm();
+    }
     await refreshAreas(['dashboard', 'schedules', 'jobs']);
   } catch (error) { setSyncState('Zeitplan konnte nicht gespeichert werden', 'error'); toast(error.message, true); }
   finally { release(); }
@@ -3887,6 +4076,7 @@ $('#schedule-form').onsubmit = async (event) => {
 $('#user-form').onsubmit = async (event) => {
   event.preventDefault();
   const release = markButtonBusy(event.submitter, 'Wird gespeichert …');
+  const revision = viewRevision;
   setSyncState('Benutzer wird gespeichert …', 'pending', true);
   const form = new FormData(event.target); const id = form.get('id');
   try {
@@ -3900,7 +4090,11 @@ $('#user-form').onsubmit = async (event) => {
     } else {
       await api('/users', {method: 'POST', body: JSON.stringify({username: form.get('username'), role: form.get('role'), password: form.get('password'), password_confirm: form.get('password_confirm'), must_change_password: form.get('must_change_password') === 'on'})});
     }
-    toast(id ? 'Benutzer aktualisiert' : 'Benutzer angelegt'); resetUserForm(); await refreshAreas(['users', 'security']);
+    if (revision === viewRevision && event.target.elements.id.value === id) {
+      toast(id ? 'Benutzer aktualisiert' : 'Benutzer angelegt');
+      resetUserForm();
+    }
+    await refreshAreas(['users', 'security']);
   } catch (error) { setSyncState('Benutzer konnte nicht gespeichert werden', 'error'); toast(error.message, true); }
   finally { release(); }
 };
@@ -4060,6 +4254,10 @@ async function unmountManagerArchive(mountId, button = null) {
 
 
 function markArchivesStale() {
+  state.archiveRequestId++;
+  $('#load-archives').disabled = $('#refresh-archives').disabled = false;
+  $('#load-archives').textContent = 'Archive anzeigen';
+  $('#refresh-archives').textContent = 'Neu aus Repository einlesen';
   const repositoryId = +$('#archive-repository').value;
   if (repositoryId) localStorage.setItem('bbm-archive-repository', String(repositoryId));
   state.archiveData = null;
@@ -4724,14 +4922,15 @@ function formatDuration(value) {
   const hours = Math.floor(seconds / 3600); seconds -= hours * 3600;
   const minutes = Math.floor(seconds / 60); seconds -= minutes * 60;
   const parts = [];
-  if (hours) parts.push(`${hours} Std.`);
-  if (minutes) parts.push(`${minutes} Min.`);
-  if (seconds || !parts.length) parts.push(`${seconds < 10 && parts.length ? seconds.toFixed(1) : seconds.toFixed(0)} Sek.`);
+  const english = currentLanguage() === 'en';
+  if (hours) parts.push(`${hours} ${english ? 'h' : 'Std.'}`);
+  if (minutes) parts.push(`${minutes} ${english ? 'min' : 'Min.'}`);
+  if (seconds || !parts.length) parts.push(`${seconds < 10 && parts.length ? seconds.toFixed(1) : seconds.toFixed(0)} ${english ? 's' : 'Sek.'}`);
   return parts.join(' ');
 }
 
-$$('nav button').forEach((button) => button.onclick = () => goToView(button.dataset.view));
-$$('[data-system-view]').forEach((button) => button.onclick = () => goToView(button.dataset.systemView));
+$$('nav button').forEach((button) => button.onclick = () => goToView(button.dataset.view, true, '', true));
+$$('[data-system-view]').forEach((button) => button.onclick = () => goToView(button.dataset.systemView, true, '', true));
 $('#mobile-nav-toggle').onclick = () => setMobileNavigation(!document.querySelector('aside')?.classList.contains('mobile-open'));
 window.addEventListener('resize', () => {
   if (!window.matchMedia('(max-width: 760px)').matches) setMobileNavigation(false);
@@ -4815,27 +5014,39 @@ $('#close-dialog').onclick = () => { state.liveRunId = null; state.liveLogOffset
 $('#log-dialog').addEventListener('close', () => document.body.classList.remove('run-dialog-open'));
 $('#close-entity-edit-dialog').onclick = () => closeEntityEditDialog();
 $('#entity-edit-dialog').addEventListener('cancel', (event) => { event.preventDefault(); closeEntityEditDialog(); });
-$('#entity-edit-dialog').addEventListener('close', () => { if (state.entityEditForm) closeEntityEditDialog(); });
+$('#entity-edit-dialog').addEventListener('close', (event) => {
+  if (!event.currentTarget.open && state.entityEditForm) closeEntityEditDialog();
+});
 $('#stop-live-run').onclick = (event) => { const runId = Number(event.currentTarget.dataset.runId || state.liveRunId || 0); if (runId) cancelExecution(runId, event.currentTarget); };
 $('#scan-host-key').onclick = async (event) => {
   const form = $('#host-form'); const address = form.elements.address.value.trim(); const port = +form.elements.port.value;
-  if (!address) return toast('Adresse zuerst eingeben', true);
+  if (!address) return form.elements.address.reportValidity();
   const release = markButtonBusy(event.currentTarget, 'Fingerprint wird gelesen …');
   form.elements.host_key.value = '';
   clearPendingHostKey('SSH-Fingerprint wird vom Gerät abgerufen …');
+  const revision = hostScanRevision;
+  const stillCurrent = () => revision === hostScanRevision && form.elements.address.value.trim() === address && +form.elements.port.value === port;
   $('#host-fingerprint-box').classList.add('pending');
   try {
     const result = await api('/hosts/scan-key', {method: 'POST', body: JSON.stringify({address, port})});
-    showPendingHostKey(result.host_key, result.fingerprint);
+    if (stillCurrent()) showPendingHostKey(result.host_key, result.fingerprint);
   } catch (error) {
+    if (!stillCurrent()) return;
     clearPendingHostKey(`Prüfung fehlgeschlagen: ${error.message}`);
     $('#host-fingerprint-box').classList.add('error');
-    toast(error.message, true);
+    $('#host-fingerprint-box').scrollIntoView({block: 'nearest'});
   } finally { release(); }
 };
 $('#accept-host-key').onclick = acceptPendingHostKey;
 $('#discard-host-key').onclick = () => { $('#host-form').elements.host_key.value = ''; clearPendingHostKey(); };
-['address', 'port'].forEach((name) => $('#host-form').elements[name].addEventListener('input', () => { $('#host-form').elements.host_key.value = ''; clearPendingHostKey(); }));
+['address', 'port'].forEach((name) => $('#host-form').elements[name].addEventListener('input', () => {
+  const form = $('#host-form');
+  form.elements.host_key.value = '';
+  if (form.elements.id.value) {
+    clearPendingHostKey('Adresse oder Port geändert. Bitte SSH-Fingerprint erneut prüfen und bestätigen.');
+    $('#host-fingerprint-box').classList.add('pending');
+  } else clearPendingHostKey();
+}));
 $('#cancel-host-edit').onclick = () => state.entityEditForm === $('#host-form') ? closeEntityEditDialog() : resetHostForm();
 $('#cancel-host-ssh-action-edit').onclick = resetHostSshActionForm;
 $('#cancel-repo-edit').onclick = () => state.entityEditForm === $('#repo-form') ? closeEntityEditDialog() : resetRepositoryForm();
@@ -4846,6 +5057,7 @@ $('#repo-form').elements.scan_external_host_key.onchange = toggleRepositoryMode;
 $('#cancel-job-edit').onclick = () => state.entityEditForm === $('#job-form') ? closeEntityEditDialog() : resetJobForm();
 $('#cancel-schedule-edit').onclick = resetScheduleForm;
 $('#schedule-target-mode').onchange = toggleScheduleTarget;
+for (const list of $$('.schedule-options')) list.onchange = () => updateScheduleCount(list);
 $('#job-form').elements.compression.onchange = toggleCompressionMode;
 $('#backup-limits').addEventListener('input', () => syncBackupLimits($('#job-form')));
 $('#backup-limits').addEventListener('invalid', () => { $('#backup-limits').open = true; }, true);
@@ -5150,6 +5362,7 @@ applyTheme(document.documentElement.dataset.theme || 'light', false);
 window.BBMI18n?.setLanguage?.(currentLanguage(), false);
 
 async function logout(callServer = true) {
+  resetDepartingView(null);
   closeArchiveBrowser();
   stopViewRefresh();
   refreshInitialized = false;
@@ -5218,6 +5431,7 @@ $('#restore-form').onsubmit = async (event) => {
   const restoreMode = form.get('restore_mode');
   const targetHostId = event.target.elements.target_host_id.value;
   const paths = lines(form.get('paths'));
+  const revision = viewRevision;
   const status = $('#restore-status');
   status.classList.add('hidden');
   status.classList.remove('error-state');
@@ -5248,13 +5462,18 @@ $('#restore-form').onsubmit = async (event) => {
     };
     event.target.elements.overwrite_existing.checked = false;
     const result = await api(`/jobs/${+form.get('job_id')}/restore`, {method: 'POST', body: JSON.stringify(payload)});
+    if (revision !== viewRevision) {
+      watchRunCompletion(result.run_id, {areas: ['dashboard', 'runs']});
+      return;
+    }
     status.textContent = `${dryRun ? 'Restore-Test' : 'Wiederherstellung'} als Lauf #${result.run_id} gestartet.`;
     status.classList.remove('hidden');
     toast(`${dryRun ? 'Restore-Test' : 'Wiederherstellung'} #${result.run_id} gestartet`);
     await refreshAreas(['dashboard', 'runs'], `Lauf #${result.run_id} wurde angenommen …`);
     watchRunCompletion(result.run_id, {areas: ['dashboard', 'runs']});
-    showRun(result.run_id);
+    if (revision === viewRevision) showRun(result.run_id);
   } catch (error) {
+    if (revision !== viewRevision) return;
     status.textContent = 'Restore konnte nicht gestartet werden: ' + error.message;
     status.classList.remove('hidden'); status.classList.add('error-state');
   }

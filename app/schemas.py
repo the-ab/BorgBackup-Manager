@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from app.restore_endpoint import RESTORE_ENDPOINT_KEY, parse_restore_endpoint
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY, parse_managed_endpoint
 from app.schedules import normalize_schedule
 
 
@@ -173,25 +173,26 @@ class HostScanIn(BaseModel):
 BorgServerVersion = Literal["default", "1.2", "1.4"]
 
 
-class RestoreEndpointIn(BaseModel):
+class ManagedEndpointsIn(BaseModel):
+    backup_ssh_endpoint: str | None = Field(default=None, max_length=259)
     restore_ssh_endpoint: str | None = Field(default=None, max_length=259)
 
-    @field_validator("restore_ssh_endpoint")
+    @field_validator("backup_ssh_endpoint", "restore_ssh_endpoint")
     @classmethod
-    def valid_restore_endpoint(cls, value: str | None) -> str | None:
+    def valid_managed_endpoint(cls, value: str | None) -> str | None:
         if value is None or value == "":
             return None
-        parse_restore_endpoint(value)
+        parse_managed_endpoint(value)
         return value
 
     @model_validator(mode="after")
     def managed_endpoint_only(self):
-        if self.restore_ssh_endpoint and not getattr(self, "managed", True):
-            raise ValueError("Restore SSH endpoint requires a managed repository")
+        if (self.backup_ssh_endpoint or self.restore_ssh_endpoint) and not getattr(self, "managed", True):
+            raise ValueError("SSH endpoint override requires a managed repository")
         return self
 
 
-class RepositoryIn(RestoreEndpointIn):
+class RepositoryIn(ManagedEndpointsIn):
     name: str = Field(min_length=1, max_length=100)
     enabled: bool = True
     location: str | None = Field(default=None, max_length=500)
@@ -287,7 +288,7 @@ class RepositoryIn(RestoreEndpointIn):
         if any("\x00" in value or "\n" in value or "\r" in value for value in values.values()):
             raise ValueError("environment values must be single-line strings")
         reserved = {
-            RESTORE_ENDPOINT_KEY, "BORG_REPO", "BORG_RSH", "BORG_PASSPHRASE", "BORG_PASSPHRASE_FD",
+            BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY, "BORG_REPO", "BORG_RSH", "BORG_PASSPHRASE", "BORG_PASSPHRASE_FD",
             "BORG_PASSCOMMAND", "BORG_KEY_FILE", "BORG_CACHE_DIR", "BORG_SECURITY_DIR",
             "BORG_RELOCATED_REPO_ACCESS_IS_OK", "TZ", "PATH", "HOME", "SHELL", "USER", "LOGNAME",
             "PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
@@ -307,6 +308,7 @@ class RepositoryLocationChange(BaseModel):
 
 class RepositoryOut(BaseModel):
     id: int
+    backup_ssh_endpoint: str | None = None
     restore_ssh_endpoint: str | None = None
     name: str
     enabled: bool = True
@@ -353,7 +355,7 @@ class RepositoryOut(BaseModel):
     external_parallel_label: str | None = None
 
 
-class RepositoryImportIn(RestoreEndpointIn):
+class RepositoryImportIn(ManagedEndpointsIn):
     name: str = Field(min_length=1, max_length=100)
     enabled: bool = True
     directory_name: str = Field(min_length=1, max_length=255)
@@ -553,7 +555,8 @@ class RunBulkDeleteIn(BaseModel):
     run_ids: list[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(min_length=1, max_length=500)
 
 
-class RepositoryUpdate(RestoreEndpointIn):
+class RepositoryUpdate(ManagedEndpointsIn):
+    convert_to_external: bool = False
     name: str = Field(min_length=1, max_length=100)
     enabled: bool | None = None
     location: str | None = Field(default=None, max_length=500)

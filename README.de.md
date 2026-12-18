@@ -1,4 +1,4 @@
-# BorgBackup Manager 1.5.1
+# BorgBackup Manager 1.5.2
 
 Bei jeder Veröffentlichung stammen Update-ZIP und vorgefertigtes GHCR-Image aus demselben Commit.
 
@@ -19,7 +19,7 @@ Die englische Standarddokumentation befindet sich in `README.md`. Die deutschen 
 - Repository-Dienst: integrierter OpenSSH-Dienst mit eingeschränktem `borg serve`
 - Persistente Daten: standardmäßig `/docker_data/borgbackup-manager/data`
 - Persistente Repositories: standardmäßig `/docker_data/borgbackup-manager/repositories`
-- Veröffentlichtes GHCR-Image: `ghcr.io/the-ab/borgbackup-manager:latest` oder versionsfest `ghcr.io/the-ab/borgbackup-manager:v1.5.1`
+- Veröffentlichtes GHCR-Image: `ghcr.io/the-ab/borgbackup-manager:latest` oder versionsfest `ghcr.io/the-ab/borgbackup-manager:v1.5.2`
 - Lokaler Quellcode-Build: `borgbackup-manager:latest`
 - Zeitzone für WebUI, Cron-Zeitpläne und Borg-Läufe: `Europe/Berlin`
 - Containername: `borgbackup-manager`
@@ -43,7 +43,7 @@ BorgBackup-Manager/
 Dadurch muss nach einem Update oder einer Neuinstallation kein versionsabhängiger Projektordner umbenannt werden. Der ZIP-Dateiname enthält weiterhin die Version, beispielsweise:
 
 ```text
-BorgBackup-Manager-1.5.1.zip
+BorgBackup-Manager-1.5.2.zip
 ```
 
 ## Sicherheit und Härtung
@@ -139,7 +139,7 @@ Nach der ersten Anmeldung muss das Passwort geändert werden. Danach wird das ve
 
 Administratoren können Benutzer anlegen, bearbeiten, deaktivieren, löschen und Passwörter zurücksetzen. Das eigene Konto und der letzte Administrator können nicht gelöscht werden; der letzte aktive Administrator kann außerdem weder deaktiviert noch herabgestuft werden. Normale Benutzer besitzen eine reine Beobachterrolle: Sie dürfen Dashboard, Listen und zusammengefasste Laufstatus lesen sowie ihre persönliche Sprache und Darstellung ändern. Manuelle Ausführungen, vollständige Logs, Archive, Restore/Export/Mount, Geräte-, Repository-, Job-, Zeitplan-, Manager-Backup-, Einstellungs- und Benutzeränderungen bleiben Administratoren vorbehalten.
 
-BorgBackup Manager v1.5.1 verwendet v1.3.5 als einmalige Mindest-Baseline. Ältere Installationen und Backupformate werden nicht automatisch migriert.
+BorgBackup Manager v1.5.2 verwendet v1.3.5 als einmalige Mindest-Baseline. Ältere Installationen und Backupformate werden nicht automatisch migriert.
 
 ## Navigation und Funktionsbereiche
 
@@ -226,6 +226,8 @@ Jede Aktion besitzt Name, Gerät, Befehl, Aktivstatus und ein Zeitlimit von 5 bi
 
 ### Repositories
 
+Beim Wechsel eines Bereichs oder beim erneuten Anklicken im Menü werden ungespeicherte Formulareingaben verworfen. Automatische Aktualisierungen lassen die Eingaben stehen. Nach einer Änderung der Geräteadresse oder des Ports im Dialog den neuen SSH-Fingerprint prüfen und bestätigen.
+
 Die Repository-Liste lässt sich nach Name, Bereitschaftsstatus, Typ, Anzahl zugeordneter Jobs oder gespeicherter Größe sortieren. Die Auswahl wird benutzer- und browserbezogen gespeichert. Direkt neben dem Status wird die numerische Manager-ID des Repository-Eintrags angezeigt; sie entspricht der Kennung in BBM-Cachepfaden wie `repository-<ID>`.
 
 #### Verwaltetes Repository
@@ -237,6 +239,12 @@ Ein verwaltetes Repository liegt unter dem eingebundenen Verzeichnis `/repositor
 - Repository-URL für die Clients
 - eingeschränkte `authorized_keys`-Zuordnungen
 - verschlüsselte Ablage von Passphrase oder Keyfile
+
+Unter **Repositories → Bearbeiten → SSH-Endpunkt für Backups** kann jedes verwaltete Repository eine eigene Adresse desselben Managers verwenden. Das Feld akzeptiert eine IP-Adresse oder einen DNS-Namen, optional mit Port, etwa `backup.example.org:2222` oder `[2001:db8::8]`. Ohne Port gilt der konfigurierte Repository-SSH-Port. Ein leeres Feld verwendet die Standardadresse. Der Job-Verbindungstest folgt dieser Route. Die Borg-Adresse, der erwartete Hostschlüssel, lokale Manager-Zugriffe und der Restore-Endpunkt bleiben unverändert.
+
+Für dasselbe Repository auf einem externen SSH-Server unter **Bearbeiten → Typ → Extern** die vorhandene SSH-URL mit Benutzer und Pfad eintragen und den Wechsel bestätigen. Zuerst laufende und wartende Aktionen abschließen und Archive aushängen. BBM ändert nur die Zuordnung und beendet die bisherige lokale SSH-Freigabe. Die Daten bleiben am bisherigen Ort. Die Umstellung kopiert keine Archive. Jobs, Zeitpläne, Protokolle und gespeicherte Borg-Schlüssel bleiben erhalten. Ein direkter Wechsel zurück ist nicht vorgesehen.
+
+Anschließend den öffentlichen SSH-Schlüssel des Managers am externen Server autorisieren und den Fingerprint mit dem des Servers vergleichen. **Verbindung prüfen** ausführen. Falls Borg einen Standortwechsel meldet, den alten und neuen Pfad prüfen und für Manager und Geräte separat bestätigen. Erst nach erfolgreicher Prüfung ist das Repository wieder für Backups bereit.
 
 #### Externes Repository
 
@@ -494,6 +502,8 @@ Die Bestätigung ist technisch eine Aktion des jeweiligen Geräts für das Repos
 
 ### Zentrale Zeitpläne
 
+Bei „Ausgewählte Geräte“ und „Ausgewählte Backup-Jobs“ kannst du mehrere Einträge einzeln anhaken. Ein Klick auf die Zeile schaltet das Häkchen um. Die Zahl neben der Überschrift zeigt, wie viele Einträge ausgewählt sind.
+
 Zeitpläne werden im eigenen Bereich **Zeitpläne** verwaltet. Ein Zeitplan kann auf drei Arten zugeordnet werden:
 
 - einzelne oder mehrere Geräte: erfasst alle aktiven Jobs dieser Geräte
@@ -644,7 +654,9 @@ Ein Testlauf prüft die Auswahl und den Borg-Befehl, schreibt aber keine Dateien
 
 #### Live-Fortschritt
 
-Vor dem eigentlichen Restore ermittelt BBM die Anzahl und Gesamtgröße der ausgewählten Archivobjekte in einem gestreamten Metadatenlauf. Im Live-Protokoll werden anschließend Dateien/Objekte, verarbeitete und verbleibende Größe, Prozent, aktuelle Rate, Restzeit und der aktuell bearbeitete Pfad angezeigt. Die Werte bleiben nach Laufende als Abschlussstatistik erhalten. Der vorgeschaltete Scan lädt keine vollständige Dateiliste in den Manager, verursacht bei großen Auswahlen aber einen zusätzlichen Archiv-Metadatenlauf.
+Vor dem eigentlichen Restore ermittelt BBM die Anzahl und Gesamtgröße der ausgewählten Archivobjekte in einem gestreamten Metadatenlauf. Im Live-Protokoll werden anschließend Dateien/Objekte, verarbeitete und verbleibende Größe, Prozent, Restzeit und der aktuell bearbeitete Pfad angezeigt. Die Werte bleiben nach Laufende als Abschlussstatistik erhalten. Der vorgeschaltete Scan lädt keine vollständige Dateiliste in den Manager, verursacht bei großen Auswahlen aber einen zusätzlichen Archiv-Metadatenlauf.
+
+Die **aktuelle Rate** schätzt die Schreibgeschwindigkeit des Borg-Prozesses auf dem Zielgerät über die letzten zehn Sekunden. Sie kann sich auch innerhalb einer großen Datei ändern. BBM liest den Schreibzähler nur bei sichtbarem Jobdialog über die bestehende SSH-Verbindung aus. Ohne frische Messwerte, beim Probelauf und nach Abschluss erscheint ein Strich. Die **durchschnittliche Rate** beruht während des Restores auf dem von Borg gemeldeten Fortschritt seit Beginn der Datenphase. Nach Abschluss bezieht sie sich auf die gesamte Laufzeit. Für die Restzeit verwendet BBM eine geglättete Rate.
 
 #### Originalpfad
 
@@ -762,7 +774,7 @@ Es stehen zwei getrennte Installationswege zur Verfügung.
 
 ```bash
 cd /opt
-unzip /pfad/BorgBackup-Manager-1.5.1.zip
+unzip /pfad/BorgBackup-Manager-1.5.2.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh recovery.sh restore-backup.sh
 bash install.sh
@@ -818,7 +830,7 @@ docker compose up -d
 
 `/data/exports` bleibt ausschließlich der temporäre TAR.GZ-Exportbereich; echte Mounts werden getrennt unter `/archive-mounts` geführt und über den Hostpfad sichtbar gemacht.
 
-Das Compose-Profil verwendet `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` folgt dem jeweils veröffentlichten aktuellen Image; für reproduzierbare Installationen sollte stattdessen ein fester Tag `v1.5.1` gesetzt werden. Ein frisches, leeres und durch Docker als `root` angelegtes Repository-Verzeichnis wird beim ersten Containerstart sicher für `BBM_BORG_UID:BBM_BORG_GID` initialisiert. Nicht leere Repository-Verzeichnisse werden niemals automatisch rekursiv umgebogen; dort müssen Eigentümer, Gruppenrechte oder ACLs auf dem Host passend gesetzt sein.
+Das Compose-Profil verwendet `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` folgt dem jeweils veröffentlichten aktuellen Image; für reproduzierbare Installationen sollte stattdessen ein fester Tag `v1.5.2` gesetzt werden. Ein frisches, leeres und durch Docker als `root` angelegtes Repository-Verzeichnis wird beim ersten Containerstart sicher für `BBM_BORG_UID:BBM_BORG_GID` initialisiert. Nicht leere Repository-Verzeichnisse werden niemals automatisch rekursiv umgebogen; dort müssen Eigentümer, Gruppenrechte oder ACLs auf dem Host passend gesetzt sein.
 
 ### `.env` und Skriptverhalten
 
@@ -834,15 +846,15 @@ Repository-SSH: SERVER:2222
 Daten:          /docker_data/borgbackup-manager/data
 Repositories:   /docker_data/borgbackup-manager/repositories
 Lokaler Build:  borgbackup-manager:latest
-GHCR:           ghcr.io/the-ab/borgbackup-manager:latest oder :v1.5.1
+GHCR:           ghcr.io/the-ab/borgbackup-manager:latest oder :v1.5.2
 Container:      borgbackup-manager
 ```
 
 ## Update
 
-BorgBackup Manager v1.5.1 behält v1.3.5 als einmalige Kompatibilitätsgrenze bei. Jede regulär gestartete v1.3.5-Installation kann direkt aktualisiert werden. Harmlose zusätzliche Tabellen oder Spalten aus früheren Updates, einschließlich der alten Tabelle `archive_mounts`, werden automatisch normalisiert; ein manueller SQLite-Eingriff ist nicht erforderlich. Sehr alte Installationen können weiterhin nicht direkt aktualisiert werden, weil historische Datenbank-, API-, Updater- und Dateiformat-Migrationen nicht mehr enthalten sind.
+BorgBackup Manager v1.5.2 behält v1.3.5 als einmalige Kompatibilitätsgrenze bei. Jede regulär gestartete v1.3.5-Installation kann direkt aktualisiert werden. Harmlose zusätzliche Tabellen oder Spalten aus früheren Updates, einschließlich der alten Tabelle `archive_mounts`, werden automatisch normalisiert; ein manueller SQLite-Eingriff ist nicht erforderlich. Sehr alte Installationen können weiterhin nicht direkt aktualisiert werden, weil historische Datenbank-, API-, Updater- und Dateiformat-Migrationen nicht mehr enthalten sind.
 
-Vor dem Update von v1.3.5 ein frisches verschlüsseltes Manager-Backup erstellen und prüfen. Für eine regulär gestartete v1.3.5-Installation ist keine zusätzliche Datenbankbereinigung und keine manuelle Entfernung alter Tabellen erforderlich. v1.5.1 übernimmt den vollständigen aktuellen Datenbestand automatisch in das exakte neue Schema und entfernt ungenutzte Zusatzobjekte erst nach erfolgreichem Inhaltsvergleich.
+Vor dem Update von v1.3.5 ein frisches verschlüsseltes Manager-Backup erstellen und prüfen. Für eine regulär gestartete v1.3.5-Installation ist keine zusätzliche Datenbankbereinigung und keine manuelle Entfernung alter Tabellen erforderlich. v1.5.2 übernimmt den vollständigen aktuellen Datenbestand automatisch in das exakte neue Schema und entfernt ungenutzte Zusatzobjekte erst nach erfolgreichem Inhaltsvergleich.
 
 ## Sicherheitshinweise
 

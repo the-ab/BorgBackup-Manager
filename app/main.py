@@ -21,6 +21,7 @@ from contextlib import asynccontextmanager, contextmanager
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -45,6 +46,7 @@ from app.archive_mounts import (
 from app.archive_metadata import annotate_archive_devices, infer_archive_device, sort_archives_newest_first
 from app.borg_compat import classify_borg_version, parse_borg_version, version_tuple
 from app.backup_watch import get_run_watch
+from app.restore_rate import sample_restore_rate
 from app.borg_progress import get_run_item_activity, get_run_network_activity, get_run_progress, get_run_restore_progress
 from app.backup_eta import estimate_fixed_baseline_remaining, source_stats_limitations
 from app.manager_backup_progress import begin_task as begin_manager_backup_task, current_task as current_manager_backup_task, fail_task as fail_manager_backup_task, finish_task as finish_manager_backup_task, get_task as get_manager_backup_task, update_task as update_manager_backup_task
@@ -131,7 +133,7 @@ from app.runner import (
     manager_archive_unmount_command,
     scan_host_key,
 )
-from app.restore_endpoint import RESTORE_ENDPOINT_KEY
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY
 from app.schemas import (
     ArchiveBulkDeleteIn,
     ArchiveExportIn,
@@ -233,6 +235,7 @@ from app.service import (
     refresh_external_repository_storage,
     reset_managed_repository_state,
     retry_run,
+    repository_in_use,
     restore_target_in_use,
     revoke_host_repository_access,
     scheduled_schedule,
@@ -347,6 +350,7 @@ def repo_out(
         if not row.storage_path else None
     )
     environment = json.loads(row.extra_env_json or "{}")
+    backup_endpoint = environment.pop(BACKUP_ENDPOINT_KEY, None)
     restore_endpoint = environment.pop(RESTORE_ENDPOINT_KEY, None)
     remote_path = environment.get("BORG_REMOTE_PATH") or "borg"
     server_version = None if row.storage_path else next(
@@ -354,6 +358,7 @@ def repo_out(
     )
     return RepositoryOut(
         id=row.id, name=row.name, enabled=bool(row.enabled), location=row.location,
+        backup_ssh_endpoint=backup_endpoint if row.storage_path else None,
         restore_ssh_endpoint=restore_endpoint if row.storage_path else None,
         passphrase_env=None, extra_env=environment, borg_server_version=server_version,
         encryption_mode=row.encryption_mode,
@@ -393,6 +398,17 @@ def repo_out(
         external_parallel_key=external_parallel[0] if external_parallel else None,
         external_parallel_label=external_parallel[1] if external_parallel else None,
     )
+
+
+def _managed_endpoints(data, previous: dict | None = None) -> dict[str, str]:
+    # Preserve fields omitted by older clients. Explicit null resets a route.
+    endpoints = {}
+    for field, key in (("backup_ssh_endpoint", BACKUP_ENDPOINT_KEY), ("restore_ssh_endpoint", RESTORE_ENDPOINT_KEY)):
+        saved = previous.pop(key, None) if previous is not None else None
+        value = getattr(data, field) if field in data.model_fields_set else saved
+        if value and getattr(data, "managed", True):
+            endpoints[key] = value
+    return endpoints
 
 
 async def prepare_external_repository_credentials(data, existing: Repository | None = None) -> dict[str, str | None]:
@@ -2496,7 +2512,7 @@ async def import_repository(data: RepositoryImportIn):
             name=data.name,
             enabled=data.enabled,
             location=managed_repository_location(relative_path),
-            extra_env_json=json.dumps({RESTORE_ENDPOINT_KEY: data.restore_ssh_endpoint} if data.restore_ssh_endpoint else {}),
+            extra_env_json=json.dumps(_managed_endpoints(data)),
             encryption_mode=data.encryption_mode,
             storage_path=str(storage_path),
             initialized=False,
@@ -2708,8 +2724,7 @@ async def create_repository(data: RepositoryIn):
         stored = db.get(Repository, row_id)
         if stored:
             environment = store_repository_environment(row_id, data.extra_env)
-            if data.restore_ssh_endpoint:
-                environment[RESTORE_ENDPOINT_KEY] = data.restore_ssh_endpoint
+            environment.update(_managed_endpoints(data))
             stored.extra_env_json = json.dumps(_with_borg_server_version(environment, data.borg_server_version))
             db.commit()
 
@@ -2726,6 +2741,31 @@ async def create_repository(data: RepositoryIn):
 
 
 
+def _check_external_conversion(db, row: Repository, data: RepositoryUpdate) -> None:
+    if not data.convert_to_external:
+        raise HTTPException(400, "Wechsel zum externen Repository ausdrücklich bestätigen.")
+    if data.encryption_mode != row.encryption_mode:
+        raise HTTPException(400, "Die Verschlüsselung muss beim Wechsel unverändert bleiben.")
+    try:
+        target = urlsplit(data.location or "")
+        valid = (
+            target.scheme == "ssh" and target.hostname and target.username
+            and not target.hostname.startswith("-") and not target.username.startswith("-")
+            and target.password is None and target.port != 0 and not target.query and not target.fragment
+            and target.path.strip("/") and not any(c.isspace() for c in target.netloc)
+        )
+    except ValueError:
+        valid = False
+    if not valid or data.location == row.location:
+        raise HTTPException(400, "Eine externe SSH-URL mit Benutzer, Server und Repository-Pfad angeben.")
+    if (db.scalar(select(Run.id).where(
+        Run.repository_id == row.id, Run.status.in_(["queued", "running"])
+    ).limit(1)) or db.scalar(select(ManagerArchiveMount.id).where(
+        ManagerArchiveMount.repository_id == row.id, ManagerArchiveMount.status.in_(["mounting", "mounted"])
+    ).limit(1)) or repository_in_use(row.id)):
+        raise HTTPException(409, "Repository wird noch verwendet. Laufende und wartende Aktionen sowie Archiv-Mounts zuerst beenden.")
+
+
 @app.put("/api/repositories/{row_id}", response_model=RepositoryOut, dependencies=admin_protected)
 async def update_repository(row_id: int, data: RepositoryUpdate):
     secret = data.passphrase.get_secret_value() if data.passphrase else None
@@ -2734,7 +2774,10 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         row = db.get(Repository, row_id)
         if not row:
             raise HTTPException(404, "Repository not found")
-        if bool(row.storage_path) != data.managed:
+        converting = bool(row.storage_path) and not data.managed
+        if converting:
+            _check_external_conversion(db, row, data)
+        elif data.convert_to_external or bool(row.storage_path) != data.managed:
             raise HTTPException(400, "Repository type cannot be changed")
         if row.initialized and row.encryption_mode != data.encryption_mode:
             raise HTTPException(400, "Repository encryption cannot be changed after initialization")
@@ -2744,9 +2787,22 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         external_credentials: dict[str, str | None] = {}
         if not data.managed:
             try:
-                external_credentials = await prepare_external_repository_credentials(data, row)
+                external_credentials = await prepare_external_repository_credentials(data, None if converting else row)
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
+        if converting:
+            # The SSH scan can yield while another request queues work or edits this record.
+            previous_path = row.storage_path
+            db.expire_all()
+            row = db.get(Repository, row_id)
+            if not row or row.storage_path != previous_path or row.location != previous_location:
+                raise HTTPException(409, "Repository wurde zwischenzeitlich geändert. Bitte neu laden.")
+            _check_external_conversion(db, row, data)
+            # Detach only the manager mapping. Keep the directory, vault, jobs,
+            # schedules and history. Normal access sync revokes local grants.
+            row.storage_path = None
+            row.size_bytes = row.original_size_bytes = row.compressed_size_bytes = None
+            row.deduplicated_size_bytes = row.size_checked_at = row.validated_at = None
         if db.scalar(select(Run.id).where(
             Run.repository_id == row_id,
             Run.action.in_(["repository-test", "repository-confirm-location"]),
@@ -2764,21 +2820,19 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         row.storage_guard_enabled = data.storage_guard_enabled
         row.storage_guard_threshold_percent = data.storage_guard_threshold_percent
         previous_environment = json.loads(row.extra_env_json or "{}")
-        previous_endpoint = previous_environment.pop(RESTORE_ENDPOINT_KEY, None)
+        endpoints = _managed_endpoints(data, previous_environment)
         environment = (
             store_repository_environment(row_id, data.extra_env)
             if "extra_env" in data.model_fields_set else previous_environment
         )
         environment = _with_borg_server_version(environment, data.borg_server_version)
-        endpoint = data.restore_ssh_endpoint if "restore_ssh_endpoint" in data.model_fields_set else previous_endpoint
-        if data.managed and endpoint:
-            environment[RESTORE_ENDPOINT_KEY] = endpoint
+        environment.update(endpoints)
         if not data.managed:
             next_location = data.location or row.location
             next_public_key = external_credentials.get("external_ssh_public_key")
             next_fingerprint = external_credentials.get("external_host_fingerprint")
             connection_changed = bool(
-                next_location != previous_location
+                converting or next_location != previous_location
                 or next_public_key != previous_external_public_key
                 or next_fingerprint != previous_external_fingerprint
             )
@@ -4136,6 +4190,12 @@ def run_json(
                 "percent": 100.0 if phase == "finished" and total_bytes else percent,
             }
 
+    if restore_progress is not None:
+        # Keep the existing API field for older consumers. A finished run has
+        # only an average, never a current transfer rate.
+        restore_progress["average_bytes_per_second"] = restore_progress["bytes_per_second"]
+        restore_progress["current_bytes_per_second"] = None
+
     bbm_network = sample_manager_network() if active and log_offset is not None else None
 
     return {
@@ -4342,11 +4402,14 @@ def cleanup_runs(data: RunCleanupIn):
 
 
 @app.get("/api/runs/{run_id}", dependencies=admin_protected)
-def get_run(run_id: int, include_details: bool = True, live: bool = False, log_offset: int | None = None):
+def get_run(
+    run_id: int, include_details: bool = True, live: bool = False,
+    log_offset: int | None = None, restore_rate: bool = False,
+):
     with SessionLocal() as db:
         row = db.scalar(select(Run).options(joinedload(Run.job)).where(Run.id == run_id))
         if not row: raise HTTPException(404, "Run not found")
-        return run_json(
+        result = run_json(
             row,
             include_details=include_details,
             # Active live polling needs a representative head/tail window, not
@@ -4355,6 +4418,10 @@ def get_run(run_id: int, include_details: bool = True, live: bool = False, log_o
             log_offset=log_offset if live else None,
             retention_protected=row.id in retained_run_ids_for_existing_jobs(db),
         )
+        if (restore_rate and live and log_offset is not None and include_details
+                and row.status == "running" and result.get("restore_progress") is not None):
+            sample_restore_rate(row.id, result["restore_progress"])
+        return result
 
 
 @app.get("/api/backups", dependencies=admin_protected)

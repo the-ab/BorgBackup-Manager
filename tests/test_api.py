@@ -258,7 +258,7 @@ def test_managed_restore_endpoint_is_independent_and_survives_old_clients(monkey
     fields = {"name": "Restore network", "managed": True, "encryption_mode": "none"}
     with TestClient(app) as client:
         created = client.post("/api/repositories", headers=AUTH, json={
-            **fields, "restore_ssh_endpoint": "192.0.2.23",
+            **fields, "restore_ssh_endpoint": "192.0.2.23", "backup_ssh_endpoint": "192.0.2.42",
         })
         assert created.status_code == 201, created.text
         repo = created.json()
@@ -272,11 +272,17 @@ def test_managed_restore_endpoint_is_independent_and_survives_old_clients(monkey
         main_module.sync_managed_repository_locations()
         listed = client.get("/api/repositories", headers=AUTH).json()
         saved = next(item for item in listed if item["id"] == repo["id"])
+        assert saved["backup_ssh_endpoint"] == "192.0.2.42"
         assert saved["restore_ssh_endpoint"] == "[2001:db8::8]:2022"
         assert saved["location"] == repo["location"]
         assert saved["extra_env"] == {"LANG": "C"}
         cleared = client.put(url, headers=AUTH, json={**fields, "restore_ssh_endpoint": None})
         assert cleared.json()["restore_ssh_endpoint"] is None
+        assert cleared.json()["backup_ssh_endpoint"] == "192.0.2.42"
+        edited = client.put(url, headers=AUTH, json={**fields, "backup_ssh_endpoint": "backup.example.org:2022"})
+        assert edited.json()["backup_ssh_endpoint"] == "backup.example.org:2022"
+        cleared = client.put(url, headers=AUTH, json={**fields, "backup_ssh_endpoint": ""})
+        assert cleared.json()["backup_ssh_endpoint"] is None
         assert cleared.json()["extra_env"] == {"LANG": "C"}
 
 
@@ -287,11 +293,127 @@ def test_restore_endpoint_rejects_external_repositories_and_unsafe_input():
                          "bad/path", "example.org:0", "host:65536", "999.1.1.1", "x%h", "[bad::g]"):
             result = client.post("/api/repositories", headers=AUTH, json={**fields, "restore_ssh_endpoint": endpoint})
             assert result.status_code == 422, endpoint
+            result = client.post("/api/repositories", headers=AUTH, json={**fields, "backup_ssh_endpoint": endpoint})
+            assert result.status_code == 422, endpoint
         for extra in ({"managed": False, "location": "ssh://borg@host/./repo", "restore_ssh_endpoint": "other"},
+                      {"managed": False, "location": "ssh://borg@host/./repo", "backup_ssh_endpoint": "other"},
+                      {"extra_env": {"BBM_BACKUP_SSH_ENDPOINT": "other"}},
                       {"extra_env": {"BBM_RESTORE_SSH_ENDPOINT": "other"}}):
             payload = {**fields, **extra}
             assert client.post("/api/repositories", headers=AUTH, json=payload).status_code == 422
             assert client.put("/api/repositories/1234", headers=AUTH, json=payload).status_code == 422
+
+
+def test_convert_managed_repository_to_ssh_keeps_data_history_and_job_links(tmp_path, monkeypatch):
+    folder = tmp_path / "existing-repository"
+    folder.mkdir()
+    (folder / "config").write_text("unchanged")
+    with TestClient(app) as client:
+        with SessionLocal() as db:
+            host = Host(name="convert-source", username="backup", address="192.0.2.21")
+            row = Repository(name="convert-managed", storage_path=str(folder), initialized=True,
+                             location="ssh://borg@nas:2222/./existing-repository", size_bytes=12345,
+                             encryption_mode="keyfile", extra_env_json=json.dumps({
+                                 "BBM_BACKUP_SSH_ENDPOINT": "backup.example.org",
+                                 "BBM_RESTORE_SSH_ENDPOINT": "restore.example.org", "LANG": "C"}))
+            db.add_all([row, host])
+            db.flush()
+            rid = row.id
+            job = Job(name="convert-job", host_id=host.id, repository_id=rid,
+                      source_paths_json=json.dumps(["/home"]))
+            plan = BackupSchedule(name="convert-plan", expressions="0 3 * * *", target_mode="repository",
+                                  target_repository_id=rid, enabled=False)
+            db.add_all([job, plan, HostRepositoryAccess(host_id=host.id, repository_id=rid)])
+            db.flush()
+            run = Run(repository_id=rid, job_id=job.id, action="backup", status="queued")
+            db.add(run)
+            db.commit()
+            ids = job.id, plan.id, run.id
+        main_module.set_repository_secret(rid, "passphrase", "kept-passphrase")
+        main_module.set_repository_secret(rid, "keyfile", "kept-keyfile")
+        url = f"/api/repositories/{rid}"
+        fields = {
+            "name": "convert-managed", "managed": False, "location": "ssh://backup@example:23/./existing-repository",
+            "generate_external_ssh_key": True, "encryption_mode": "keyfile", "borg_server_version": "1.4",
+            "external_known_hosts": "[example]:23 ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEUdWrG3dnKa9pj3X6CSpTSHZ2jwzp1UgSyGgtyY+XJf",
+        }
+
+        def put(**changes):
+            return client.put(url, headers=AUTH, json={**fields, **changes})
+
+        assert put().status_code == 400
+        fields["convert_to_external"] = True
+        assert put(encryption_mode="none").status_code == 400
+        for location in ("/tmp/foo", "ssh://host", "ssh://u@host:99999/repo", "ssh://u:pw@host/repo"):
+            assert put(location=location).status_code == 400
+        for status in ("queued", "running"):
+            with SessionLocal() as db:
+                db.get(Run, ids[2]).status = status
+                db.commit()
+            assert put().status_code == 409
+        with SessionLocal() as db:
+            db.get(Run, ids[2]).status = "success"
+            mount = main_module.ManagerArchiveMount(repository_id=rid, mount_path=str(tmp_path / "mount"), archive="a")
+            db.add(mount)
+            db.commit()
+            mount_id = mount.id
+        assert put().status_code == 409
+        with SessionLocal() as db:
+            db.delete(db.get(main_module.ManagerArchiveMount, mount_id))
+            db.commit()
+        assert put(generate_external_ssh_key=False).status_code == 400
+        assert put(external_known_hosts=None).status_code == 400
+
+        async def scan_while_busy(_location):
+            with SessionLocal() as db:
+                db.get(Run, ids[2]).status = "running"
+                db.commit()
+            return fields["external_known_hosts"], "SHA256:test"
+
+        monkeypatch.setattr(main_module, "scan_repository_host_key", scan_while_busy)
+        assert put(external_known_hosts=None, scan_external_host_key=True).status_code == 409
+        with SessionLocal() as db:
+            db.get(Run, ids[2]).status = "success"
+            assert db.get(Repository, rid).storage_path == str(folder)
+            assert db.get(Repository, rid).initialized
+            db.commit()
+        result = put()
+        assert result.status_code == 200, result.text
+        saved = result.json()
+        assert saved["id"] == rid and not saved["managed"] and not saved["initialized"]
+        assert saved["location"] == fields["location"] and saved["size_bytes"] is None
+        assert saved["backup_ssh_endpoint"] is None and saved["restore_ssh_endpoint"] is None
+        assert saved["extra_env"] == {"LANG": "C", "BORG_REMOTE_PATH": "borg-1.4"}
+        assert saved["external_ssh_public_key"] and saved["has_external_known_hosts"]
+        assert get_repository_secret(rid, "passphrase") == "kept-passphrase"
+        assert get_repository_secret(rid, "keyfile") == "kept-keyfile"
+        assert put().status_code == 400  # A stale edit must not rotate the external key.
+        assert client.put(url, headers=AUTH, json={"name": fields["name"], "managed": True,
+                          "encryption_mode": "keyfile"}).status_code == 400
+        main_module.sync_managed_repository_locations()
+        with SessionLocal() as db:
+            assert db.get(Repository, rid).location == fields["location"]
+            assert db.get(Repository, rid).storage_path is None
+            assert db.get(Job, ids[0]).repository_id == rid
+            assert db.get(BackupSchedule, ids[1]).target_repository_id == rid
+            assert db.get(Run, ids[2]).repository_id == rid
+            assert db.scalar(select(HostRepositoryAccess).where(HostRepositoryAccess.repository_id == rid)) is None
+        listed = client.get("/api/jobs", headers=AUTH)
+        assert any(job["id"] == ids[0] and job["repository_id"] == rid for job in listed.json())
+        assert (folder / "config").read_text() == "unchanged"
+        # This module shares its test database across clients.
+        with SessionLocal() as db:
+            job = db.get(Job, ids[0])
+            host_id = job.host_id
+            db.delete(db.get(Run, ids[2]))
+            db.delete(db.get(BackupSchedule, ids[1]))
+            db.flush()
+            db.delete(job)
+            db.flush()
+            db.delete(db.get(Repository, rid))
+            db.delete(db.get(Host, host_id))
+            db.commit()
+        main_module.delete_repository_secrets(rid)
 
 
 def test_repository_can_be_edited_without_reentering_stored_passphrase(monkeypatch):
@@ -754,6 +876,7 @@ def test_existing_repository_can_be_discovered_and_imported(monkeypatch, tmp_pat
             json={
                 "name": f"Imported {suffix}",
                 "directory_name": existing.relative_to(repository_root).as_posix(),
+                "backup_ssh_endpoint": "backup.example.org",
                 "restore_ssh_endpoint": "restore.example.org:2022",
                 "encryption_mode": "none",
             },
@@ -765,6 +888,7 @@ def test_existing_repository_can_be_discovered_and_imported(monkeypatch, tmp_pat
     assert any(item["directory_name"] == relative for item in discovered.json())
     assert imported.status_code == 201
     assert imported.json()["managed"] is True
+    assert imported.json()["backup_ssh_endpoint"] == "backup.example.org"
     assert imported.json()["restore_ssh_endpoint"] == "restore.example.org:2022"
     assert imported.json()["initialized"] is True
     assert all(item["directory_name"] != relative for item in discovered_after.json())

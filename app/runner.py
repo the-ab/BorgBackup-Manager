@@ -26,8 +26,9 @@ from app.external_repository import storage_probe_target_from_location
 from app.models import Host, Job, Repository
 from app.repository_cache import manager_repository_cache_dir
 from app.repository_io import Mount
-from app.restore_endpoint import RESTORE_ENDPOINT_KEY, restore_ssh_options
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY, managed_ssh_options, parse_managed_endpoint
 from app.restore_plan import RESTORE_PLAN
+from app.restore_rate import RESTORE_PROBE, RestoreMeter
 from app.schemas import validate_create_options
 from app.vault import get_repository_secret, get_system_secret, load_repository_environment
 
@@ -60,6 +61,7 @@ class Command:
     restore_target: Host | None = None
     restore_repository_public_key: str | None = None
     restore_repository_path: str | None = None
+    restore_meter: RestoreMeter | None = None
 
 
 class CommandCancelled(RuntimeError):
@@ -116,8 +118,17 @@ def _repository_uses_ssh(repository: Repository) -> bool:
     return parsed.scheme == "ssh" or bool(re.match(r"^[^/@:]+@[^/:]+:.+", repository.location))
 
 
+def _managed_backup_endpoint(repository: Repository) -> str | None:
+    if not repository.storage_path:
+        return None
+    return json.loads(repository.extra_env_json or "{}").get(BACKUP_ENDPOINT_KEY)
+
+
 def _repository_network_host(repository: Repository) -> str | None:
     """Return the source-side network target for an SSH repository."""
+    endpoint = _managed_backup_endpoint(repository)
+    if endpoint:
+        return parse_managed_endpoint(endpoint)[0]
     location = str(repository.location or "").strip()
     parsed = urlsplit(location)
     if parsed.scheme == "ssh" and parsed.hostname:
@@ -158,7 +169,7 @@ def _common_repository_env(repository: Repository) -> dict[str, str]:
     return env
 
 
-def _remote_env(repository: Repository, *, verbose_ssh: bool = False) -> dict[str, str]:
+def _remote_env(repository: Repository, *, verbose_ssh: bool = False, restore: bool = False) -> dict[str, str]:
     env = _common_repository_env(repository)
     if repository.id is None:
         raise ValueError("Repository must be persisted before client cache isolation is used")
@@ -178,6 +189,10 @@ def _remote_env(repository: Repository, *, verbose_ssh: bool = False) -> dict[st
             "-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "
             "-o UserKnownHostsFile=~/.ssh/bbm_repository_known_hosts"
         )
+        if not restore:
+            endpoint = _managed_backup_endpoint(repository)
+            if endpoint:
+                env["BORG_RSH"] += " " + managed_ssh_options(repository.location, endpoint)
     elif _repository_uses_ssh(repository):
         ssh_key = get_repository_secret(repository, "external_ssh_private_key")
         known_hosts = get_repository_secret(repository, "external_known_hosts")
@@ -328,7 +343,7 @@ def parse_external_repository_storage(output: str, repository_path: str) -> dict
     raise ValueError("Dateisystemausgabe des externen Repositorys konnte nicht ausgewertet werden")
 
 
-_SECRET_WRAPPER = r'''
+_WRAPPER_SETUP = r'''
 set -eu
 umask 077
 verbose="$1"
@@ -459,6 +474,9 @@ if [ "$passphrase_b64" != "-" ]; then
   export BORG_PASSCOMMAND="cat '$passphrase'"
 fi
 
+'''
+
+_CANCEL_WATCH = r'''
 # The manager deliberately leaves stdin open after the four payload lines.
 # EOF therefore means that cancellation was requested or the controlling SSH
 # connection disappeared. Monitor the original descriptor explicitly because
@@ -475,6 +493,9 @@ parent_pid=$$
 watchdog_pid=$!
 exec 4<&-
 
+'''
+
+_LAUNCH_CHILD = r'''
 set +e
 if command -v python3 >/dev/null 2>&1; then
   # Non-interactive shells may start background jobs with SIGINT ignored.
@@ -505,6 +526,9 @@ else
   graceful_signal="TERM"
 fi
 child_pid=$!
+'''
+
+_WAIT_CHILD = r'''
 wait "$child_pid"
 rc=$?
 set -e
@@ -512,7 +536,12 @@ cleanup_private_cache_locks
 child_pid=""
 stop_watchdog
 exit "$rc"
-'''.strip()
+'''
+
+_SECRET_WRAPPER = (_WRAPPER_SETUP + _CANCEL_WATCH + _LAUNCH_CHILD + _WAIT_CHILD).strip()
+# Only real restores need the child's PID in the existing stdin watchdog.
+# All other commands retain the original cancellation-only path.
+_RESTORE_WRAPPER = (_WRAPPER_SETUP + _LAUNCH_CHILD + RESTORE_PROBE + _WAIT_CHILD).strip()
 
 
 def _manager_repository_command(repository: Repository, parts: list[str], *, verbose_ssh: bool = False) -> Command:
@@ -576,7 +605,8 @@ def _ssh_argv(
     payload = _secret_payload(env, required=supervised or cache_key != "-")
     if payload is not None:
         command_parts = [
-            "sh", "-c", _SECRET_WRAPPER, "--", env.get("_BBM_EXTERNAL_SSH_VERBOSE", "0"),
+            "sh", "-c", _RESTORE_WRAPPER if env.get("_BBM_RESTORE_RATE") else _SECRET_WRAPPER,
+            "--", env.get("_BBM_EXTERNAL_SSH_VERBOSE", "0"),
             cache_key, *command_parts,
         ]
     assignments = [f"{key}={shlex.quote(value)}" for key, value in public_env.items()]
@@ -1948,6 +1978,10 @@ exit "$bbm_rc"
                 raise ValueError("Managed repository URL has no SSH host")
             repository_host = parsed.hostname
             repository_port = parsed.port or 22
+            endpoint = _managed_backup_endpoint(job.repository)
+            if endpoint:
+                repository_host, port = parse_managed_endpoint(endpoint)
+                repository_port = port or repository_port
             checks = rf'''
 key="$HOME/{identity[2:]}"
 known="$HOME/.ssh/bbm_repository_known_hosts"
@@ -2447,7 +2481,7 @@ exit "$bbm_restore_rc"
             "python3", "-S", "-c", RESTORE_PLAN, effective_target, str(strip_components),
             conflict, "1" if dry_run else "0", f"::{archive}", *paths,
         ])
-    env = _remote_env(job.repository)
+    env = _remote_env(job.repository, restore=True)
     if repository_ssh_credentials is not None:
         env.pop("BORG_RSH", None)
         env["_BBM_EXTERNAL_SSH_KEY"], env["_BBM_EXTERNAL_KNOWN_HOSTS"] = repository_ssh_credentials
@@ -2456,14 +2490,19 @@ exit "$bbm_restore_rc"
         if endpoint:
             # Run after the credential wrapper has selected the permanent or
             # temporary SSH key. Both list and extract keep the same BORG_REPO.
-            options = restore_ssh_options(job.repository.location, endpoint)
+            options = managed_ssh_options(job.repository.location, endpoint)
             script = 'export BORG_RSH="${BORG_RSH:?}"' + shlex.quote(" " + options) + "\n" + script
-    return _ssh_argv(
+    if not dry_run:
+        env["_BBM_RESTORE_RATE"] = "1"
+    command = _ssh_argv(
         target_host if target_host is not None else job.host,
         ["sh", "-c", script, "--", effective_target, "1" if dry_run else "0", restore_mode, target_layout],
         env,
         supervised=True,
     )
+    if not dry_run:
+        command.restore_meter = RestoreMeter()
+    return command
 
 
 def archive_export_command(job: Job, archive: str, paths: list[str], destination: str) -> Command:
@@ -2587,6 +2626,10 @@ async def execute(
             # Large reads significantly reduce Python callback overhead for
             # ``borg create --list`` while preserving the byte stream exactly.
             while chunk := await stream.read(256 * 1024):
+                if name == "stdout" and command.restore_meter is not None:
+                    chunk = command.restore_meter.feed(chunk)
+                    if not chunk:
+                        continue
                 capture_chunk = chunk
                 if on_output_bytes:
                     result = on_output_bytes(name, chunk)
@@ -2603,6 +2646,8 @@ async def execute(
         if command.stdin_data is not None and process.stdin:
             process.stdin.write(command.stdin_data)
             await process.stdin.drain()
+            if command.restore_meter is not None and command.stdin_controlled_cancel:
+                command.restore_meter.bind(process.stdin)
             if not command.stdin_controlled_cancel:
                 process.stdin.close()
 

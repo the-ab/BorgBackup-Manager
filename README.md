@@ -1,4 +1,4 @@
-# BorgBackup Manager 1.5.1
+# BorgBackup Manager 1.5.2
 
 Each release pairs an update ZIP with a prebuilt GHCR image from the same commit.
 
@@ -19,7 +19,7 @@ German documentation is available in [`README.de.md`](README.de.md). Installatio
 - Managed-repository service: integrated OpenSSH with restricted `borg serve`
 - Persistent application data: `/docker_data/borgbackup-manager/data` by default
 - Persistent managed repositories: `/docker_data/borgbackup-manager/repositories` by default
-- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.5.1`
+- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.5.2`
 - Local source build: `borgbackup-manager:latest`
 - Default timezone: `Europe/Berlin`
 - Container name: `borgbackup-manager`
@@ -42,7 +42,7 @@ BorgBackup-Manager/
 Only the ZIP filename contains the version, for example:
 
 ```text
-BorgBackup-Manager-1.5.1.zip
+BorgBackup-Manager-1.5.2.zip
 ```
 
 The documentation naming convention is:
@@ -199,6 +199,8 @@ Each action has a name, device, command, enabled state, and a timeout from 5 to 
 
 ## Repositories
 
+Leaving a section or selecting it again in the menu discards unsaved form entries. Automatic refreshes preserve edits. After changing a device address or port, verify and confirm the new SSH fingerprint in the dialog.
+
 ### Managed repositories
 
 Managed repositories are stored below `BBM_REPOSITORY_PATH` and are served through the integrated restricted SSH service. The manager can initialize, check, compact, list archives, calculate size and administer repository access.
@@ -211,6 +213,12 @@ $HOME/.cache/borgbackup-manager/repository-ID
 ```
 
 If a managed repository was deleted at filesystem level, the UI reports **Repository missing**. A safe reset action clears stale manager state only when the target directory is present, empty and contains no Borg configuration. It never deletes repository files.
+
+In **Repositories → Edit → Backup SSH endpoint**, each managed repository can use a separate address of the same manager. Enter an IP address or DNS name with an optional port, such as `backup.example.org:2222` or `[2001:db8::8]`. Omitting the port uses the configured repository SSH port. A blank field selects the default address. Job connection tests follow this route. The Borg location, pinned key, local manager access and restore endpoint stay unchanged.
+
+If the same repository is available over SSH, choose **Edit → Type → External**, enter the existing SSH URL with username and path, and confirm the switch. Finish queued and active operations and unmount archives first. BBM changes the mapping and revokes the former local SSH access. The files stay in place. No archives are copied. Jobs, schedules, logs and stored Borg keys are retained. There is no direct switch back.
+
+Authorize the manager's public SSH key on the server and compare the fingerprint with the server's fingerprint. Run **Test connection**. If Borg reports a relocation, verify both paths and confirm the change separately for the manager and each device. Backups require a successful connection test.
 
 ### External repositories
 
@@ -281,6 +289,8 @@ Depending on state and permissions, actions include:
 Deleting a job does not automatically delete its archives.
 
 ## Schedules
+
+For “Selected devices” and “Selected backup jobs”, click anywhere in a row to toggle its checkbox. The count next to the heading shows how many entries are selected.
 
 Schedules are managed centrally and can target selected jobs, selected devices, or all jobs belonging to a repository. Jobs without an active schedule remain manual.
 
@@ -371,7 +381,9 @@ The target device checks paths before extraction. Keep the destination free of c
 
 Restore supports archive and path selection, dry-run, original paths and an alternative destination. Under **Target device**, choose an existing enabled device with a trusted SSH host key. It needs Borg, the BBM controller SSH connection, and connectivity to the repository SSH endpoint. The selected backup job provides the archive and repository. For a managed repository, BBM grants temporary repository access for the restore. Existing destination data should be protected with an application-consistent backup before restore.
 
-Before extraction, BBM performs a streamed metadata pass over the selected archive objects to determine total object count and size. The live log then reports processed/total files and objects, processed and remaining bytes, percentage, current rate, ETA and current path. Final totals remain available after the run. The pre-scan does not load a complete file list into the manager, but large selections require one additional archive metadata pass.
+Before extraction, BBM performs a streamed metadata pass over the selected archive objects to determine total object count and size. The live log then reports processed/total files and objects, processed and remaining bytes, percentage, ETA and current path. Final totals remain available after the run. The pre-scan does not load a complete file list into the manager, but large selections require one additional archive metadata pass.
+
+The **current rate** estimates the write speed of the Borg process on the destination over the last ten seconds. It can change during a single large file. BBM reads the write counter only while the job dialog is visible, using the existing SSH connection. A dash indicates missing or stale samples, a dry run or a completed job. The **average rate** uses Borg progress since extraction started. After completion it uses the full run duration. The remaining time estimate uses a smoothed rate.
 
 ## Manager backups and cache backups
 
@@ -444,7 +456,7 @@ Two separate deployment paths are provided.
 
 ```bash
 cd /opt
-unzip /path/BorgBackup-Manager-1.5.1.zip
+unzip /path/BorgBackup-Manager-1.5.2.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh recovery.sh restore-backup.sh
 bash install.sh
@@ -492,7 +504,7 @@ docker compose up -d
 
 `/data/exports` remains reserved for temporary TAR.GZ downloads; real mounts are kept separately below `/archive-mounts` and propagated to the host path.
 
-The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.5.1` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
+The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.5.2` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
 
 Default endpoints and paths:
 
@@ -502,23 +514,23 @@ Repository SSH:  SERVER:2222
 Data:            /docker_data/borgbackup-manager/data
 Repositories:    /docker_data/borgbackup-manager/repositories
 Local build:     borgbackup-manager:latest
-GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.5.1
+GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.5.2
 Container:       borgbackup-manager
 ```
 
 ## Update
 
-BorgBackup Manager v1.5.1 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
+BorgBackup Manager v1.5.2 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
 
 Before updating from v1.3.5, create and verify a fresh encrypted manager backup, verify the release ZIP and SHA-256 file, then run the normal updater. A separate database cleanup or manual table removal is not required for a normally running v1.3.5 installation:
 
 ```bash
 bash update.sh \
-  --file updates/BorgBackup-Manager-1.5.1.zip \
+  --file updates/BorgBackup-Manager-1.5.2.zip \
   --sha256 <SHA-256>
 ```
 
-An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.5.1 installation and restore a supported manager backup created by v1.3.5 or newer. v1.5.1 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
+An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.5.2 installation and restore a supported manager backup created by v1.3.5 or newer. v1.5.2 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
 
 ## Recovery
 

@@ -61,6 +61,7 @@ from app.repository_state import (
     require_initializable_managed_repository,
 )
 from app.run_logs import RunLogWriter, append_run_log
+from app.restore_rate import publish_meter
 from app.runner import (
     Command,
     CommandCancelled,
@@ -673,6 +674,13 @@ def _repository_lock(repository_id: int | None) -> _AdjustableCapacity | None:
         if db.get(Repository, repository_id) is None:
             return None
     return _capacity_semaphore(_repository_locks, (id(loop), f"repository-id:{repository_id}"), 1)
+
+
+def repository_in_use(repository_id: int) -> bool:
+    """Catch interactive access and FUSE mounts in addition to persisted runs."""
+    key = (id(asyncio.get_running_loop()), f"repository-id:{repository_id}")
+    slot = _repository_locks.get(key)
+    return bool((slot and slot.in_use) or _active_manager_archive_mount(repository_id))
 
 
 def _manager_borg_lock(repository_id: int | None) -> asyncio.Lock | None:
@@ -1644,7 +1652,10 @@ async def _execute_run_inner(
         if command.restore_target is not None:
             restore_path = await asyncio.to_thread(_restore_target_connection, command, repository_id)
             log_writer.append(f"ZIELGERÄT: {command.restore_target.name}\n")
-        with _restore_key_lease(run_id, restore_path, command.restore_repository_public_key):
+        with (
+            _restore_key_lease(run_id, restore_path, command.restore_repository_public_key),
+            publish_meter(run_id, command.restore_meter),
+        ):
             code, output, error = await execute(
                 command,
                 on_output=append_output,

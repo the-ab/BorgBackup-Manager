@@ -262,6 +262,8 @@ def test_restore_dry_run_does_not_create_target(job):
     assert 'dry_run="$2"' in remote
     assert 'if [ "$dry_run" = "1" ]' in remote
     assert remote.endswith("-- /srv/restore 1 target archive-paths")
+    assert command.restore_meter is None
+    assert "sample_restore" not in remote
 
 
 
@@ -269,7 +271,8 @@ def test_restore_dry_run_does_not_create_target(job):
 @pytest.mark.asyncio
 @pytest.mark.parametrize("temporary", [False, True])
 async def test_restore_routes_list_and_extract_without_changing_borg_location(job, tmp_path, temporary):
-    job.repository.extra_env_json = json.dumps({"BBM_RESTORE_SSH_ENDPOINT": "restore.example.org:2022"})
+    job.repository.extra_env_json = json.dumps({"BBM_RESTORE_SSH_ENDPOINT": "restore.example.org:2022",
+                                              "BBM_BACKUP_SSH_ENDPOINT": "backup.example.org:2023"})
     assert "restore.example.org" not in backup_command(job).argv[-1]
     assert "restore.example.org" not in repository_command(job, "probe").argv[-1]
     probe = tmp_path / "borg"
@@ -295,10 +298,44 @@ async def test_restore_routes_list_and_extract_without_changing_borg_location(jo
     for call in calls:
         location, ssh, _ = call.split("|")
         assert location == job.repository.location
+        assert "backup.example.org" not in ssh
         assert "HostName=restore.example.org -o Port=2022" in ssh
         assert "HostKeyAlias=[nas]:2222" in ssh and "StrictHostKeyChecking=yes" in ssh
         assert ("bbm_repository_7_ed25519" in ssh) is not temporary
         assert "UserKnownHostsFile=" in ssh
+
+
+@pytest.mark.parametrize("endpoint,host,port", [
+    ("192.0.2.44", "192.0.2.44", 2222),
+    ("backup.example.org:2022", "backup.example.org", 2022),
+    ("[2001:db8::8]:2223", "2001:db8::8", 2223),
+])
+def test_managed_backup_route_and_probe_keep_borg_location_and_host_key(job, endpoint, host, port):
+    from app.runner import _remote_env
+
+    job.repository.extra_env_json = json.dumps({"BBM_BACKUP_SSH_ENDPOINT": endpoint})
+    env = _remote_env(job.repository)
+    assert env["BORG_REPO"] == job.repository.location
+    assert "BBM_BACKUP_SSH_ENDPOINT" not in env
+    assert "StrictHostKeyChecking=yes" in env["BORG_RSH"]
+    assert "HostKeyAlias=[nas]:2222" in env["BORG_RSH"]
+    if shutil.which("ssh"):
+        args = shlex.split(env["BORG_RSH"]) + ["-G", "-p", "2222", "borg@nas"]
+        config = subprocess.run(args, capture_output=True, check=True, text=True).stdout.splitlines()
+        assert f"hostname {host}" in config and f"port {port}" in config
+        assert "hostkeyalias [nas]:2222" in config
+    probe = repository_command(job, "probe").argv[-1]
+    assert f"ssh-keyscan -T 10 -t ed25519 -p {port} {host}" in probe
+    backup = backup_command(job)
+    assert f"bbm_net_target={host}" in backup.argv[-1]
+    for cmd in (backup, repository_command(job, "confirm-location")):
+        assert f"HostName={host} -o Port={port}" in cmd.argv[-1]
+    for cmd in (restore_command(job, "bbm-job-42-host-2026", [], "/srv/restore", False),
+                repository_validation_command(job.repository)):
+        assert host not in cmd.argv[-1]
+    job.repository.extra_env_json = json.dumps({"BBM_BACKUP_SSH_ENDPOINT": "host -o ProxyCommand=bad"})
+    with pytest.raises(ValueError):
+        backup_command(job)
 
 
 def test_restore_endpoint_inherits_port_and_revalidates_saved_data(job):
@@ -319,6 +356,8 @@ def test_real_restore_requires_empty_non_symlink_target(job):
         False,
     )
     remote = command.argv[-1]
+    assert command.restore_meter is not None
+    assert 'sample_restore' in remote
     assert 'Restore-Ziel darf kein symbolischer Link sein' in remote
     assert 'Restore-Ziel ist nicht leer' in remote
     assert 'find "$target" -mindepth 1 -maxdepth 1 -print -quit' in remote
@@ -339,6 +378,7 @@ def test_restore_to_original_location_uses_filesystem_root_and_confirmation(job)
         restore_mode="original", overwrite_existing=True,
     )
     remote = command.argv[-1]
+    assert command.restore_meter is not None
     assert 'cd -- /' in remote
     assert remote.endswith("-- / 0 original archive-paths")
 
@@ -351,6 +391,8 @@ def test_existing_file_options_use_the_selected_restore_layout(job):
         )
         assert "BBMRESTORE" in command.argv[-1]
         assert "--patterns-from" in command.argv[-1]
+        assert command.restore_meter is not None
+        assert "sample_restore" in command.argv[-1]
         assert "2 " + option.split("_")[0] + " 0 ::bbm-job-42-host-2026" in command.argv[-1]
     with pytest.raises(ValueError):
         restore_command(job, "bbm-job-42-host-2026", [], "/srv/restore", False,
@@ -532,6 +574,8 @@ def test_managed_backup_still_runs_on_source_client(job):
     assert "repository-7" in command.argv[-1]
     assert "borgbackup-manager" in command.argv[-1]
     assert "while IFS= read -r _ <&4" in command.argv[-1]
+    assert "sample_restore" not in command.argv[-1]
+    assert command.restore_meter is None
 
 
 def test_archive_browser_uses_borg_list_without_fuse(job, monkeypatch):

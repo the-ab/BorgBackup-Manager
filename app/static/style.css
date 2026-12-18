@@ -1154,7 +1154,25 @@ body.compact .settings-section { gap: 8px; padding-top: 11px; }
 .schedules-stack { display: grid; gap: 14px; }
 
 .schedule-target { margin: 10px 0; }
-.schedule-target select[multiple] { min-height: 145px; }
+.schedule-choices { min-width: 0; padding: 0; border: 0; }
+.schedule-choices legend { padding: 0 0 5px; font-size: .84rem; font-weight: 650; }
+.schedule-choices legend span { margin-inline-start: 6px; color: var(--muted); font-weight: 450; }
+.schedule-options {
+  max-height: 15rem;
+  overflow-y: auto;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  background: var(--surface);
+}
+.schedule-options .check { align-items: center; min-height: 36px; padding: 6px 10px; cursor: pointer; }
+.schedule-options .check + .check { border-top: 1px solid var(--line); }
+.schedule-options .check:hover { background: var(--surface-2); }
+.schedule-options .check:has(:checked) { background: var(--primary-soft); }
+.schedule-options .check input { flex: 0 0 16px; width: 16px; height: 16px; min-height: 16px; margin: 0; padding: 0; accent-color: var(--primary); }
+.schedule-options input:focus-visible { outline: 2px solid var(--primary); outline-offset: 2px; }
+.schedule-options .check span { min-width: 0; overflow-wrap: anywhere; }
+.schedule-options .check small { color: var(--muted); }
+.schedule-options .hint { margin: 0; padding: 10px; }
 #view-schedules .schedule-editor { margin-top: 10px; }
 #view-schedules .data-table small { display: block; margin-top: 3px; }
 #controller-key-dialog .notice { margin-bottom: 12px; }
@@ -1165,7 +1183,7 @@ body.compact .settings-section { gap: 8px; padding-top: 11px; }
 }
 @media (max-width: 760px) {
   
-  .schedule-target select[multiple] { min-height: 180px; }
+  .schedule-options .check { min-height: 44px; }
 }
 
 /* Repository and archive statistics */
@@ -1907,6 +1925,7 @@ body.compact .job-action-buttons button { min-height: 27px !important; padding: 
 .backup-progress-head span { color: var(--muted); font-size: .78rem; font-weight: 700; }
 .backup-progress progress { width: 100%; height: 10px; accent-color: var(--accent); }
 .backup-progress-grid { display: grid; grid-template-columns: repeat(5, minmax(0,1fr)); gap: 10px; }
+.restore-progress-grid { grid-template-columns: repeat(3, minmax(0,1fr)); }
 .backup-progress-grid > div { min-width: 0; display: grid; gap: 2px; }
 .backup-progress-grid span { color: var(--muted); font-size: .68rem; font-weight: 700; text-transform: uppercase; }
 .backup-progress-grid strong { font-size: .82rem; overflow-wrap: anywhere; }

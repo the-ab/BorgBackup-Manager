@@ -194,6 +194,47 @@ vm.runInContext(part("const viewResources =", "async function loadRunsOnly(")
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
+def test_navigation_resets_departing_forms_and_not_the_prepared_destination():
+    script = Path(__file__).parents[1] / "app/static/app.js"
+    subprocess.run(["node", "-e", r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const src = require("node:fs").readFileSync(process.argv[1],"utf8");
+const resets = [];
+const current = {id:"view-hosts"};
+const restore = {dataset:{destinationMode:"target"},reset:()=>resets.push("restore"),
+  elements:{archive:{replaceChildren:()=>resets.push("archive")},target_host_id:{value:"11"}}};
+const ctx = {
+  $:s=>({".view.active":current,"#restore-form":restore,"#restore-status":{classList:{add(){}}},
+         "#archive-diff-content-only":{}})[s],
+  state:{restoreArchiveRequest:{jobId:4},entityEditForm:{}},dirtyViews:new Set(["hosts","restore"]),
+  hideToast(){}, resetHostForm:()=>resets.push("host"),resetHostSshActionForm:()=>resets.push("action"),
+  closeEntityEditDialog:()=>{ctx.state.entityEditForm=null;resets.push("dialog")},
+  closeArchiveBrowser:()=>resets.push("close"),markArchivesStale:()=>resets.push("stale"),
+  toggleRestoreDestination(){},renderRestoreTargets(){}
+};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf("let viewRevision ="),src.indexOf("function goToView(")),ctx);
+ctx.resetDepartingView("hosts");
+assert.deepEqual(resets,[]);
+ctx.resetDepartingView("hosts",true);
+assert.deepEqual(resets,["dialog","host","action"]);
+assert(!ctx.dirtyViews.has("hosts"));
+current.id="view-archives";
+ctx.resetDepartingView("restore");
+assert.deepEqual(resets.slice(3),["close","stale"]);
+assert(ctx.dirtyViews.has("restore"));
+assert.equal(restore.elements.target_host_id.value,"11");
+current.id="view-restore";
+ctx.resetDepartingView("jobs");
+assert.deepEqual(resets.slice(5),["restore","archive"]);
+assert.equal(restore.elements.target_host_id.value,"");
+assert.equal(ctx.state.restoreArchiveRequest,null);
+assert(!ctx.dirtyViews.has("restore"));
+""",str(script)],check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
 def test_restore_selection_survives_out_of_order_archive_responses():
     script = Path(__file__).parents[1] / "app/static/app.js"
     subprocess.run(["node", "-e", r"""
@@ -222,7 +263,7 @@ const ctx = {
   api:url=>new Promise((resolve,reject)=>calls.push({url,resolve,reject}))
 };
 vm.createContext(ctx);
-vm.runInContext(part("function goToView(", "async function goToRuns(") +
+vm.runInContext(part("let viewRevision =", "async function goToRuns(") +
                 part("function prepareRestore(", "function formatBytes("), ctx);
 const reply = async (call,...names) => {
   call.resolve({archives:names.map(name=>({name}))});
@@ -273,3 +314,63 @@ const reply = async (call,...names) => {
   assert.equal(archive.value,"first");
 })().catch(err=>{console.error(err); process.exitCode=1;});
 """, str(script)], check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
+def test_restore_rate_is_requested_only_by_visible_live_dialog():
+    script = Path(__file__).parents[1] / "app/static/app.js"
+    subprocess.run(["node", "-e", r"""
+const assert = require('node:assert/strict');
+const vm = require('node:vm');
+const source = require('node:fs').readFileSync(process.argv[1], 'utf8');
+const part = (start, end) => source.slice(source.indexOf(start), source.indexOf(end, source.indexOf(start)));
+const dialog = {open:false, dataset:{action:'restore'}};
+const box = {classList:{add(){},remove(){}}};
+const calls = [];
+const state = {actionRuns:new Map([[5,{}],[6,{}]]), currentUser:{}, liveRunId:5,
+  liveLogSession:1, liveLogOffset:73, liveLogRequestPending:false};
+const ctx = {
+  state, document:{hidden:false}, setTimeout(){return 1}, activeRunStatus:()=>true,
+  setSyncState(){}, updateActiveRun(){}, renderRunDialog(){}, esc:String,
+  $:selector=>selector==='#log-dialog'?dialog:box,
+  api:async url=>{calls.push(url);return {status:'running'}},
+  currentLocale:()=> 'de-DE', currentLanguage:()=> 'de'
+};
+vm.createContext(ctx);
+vm.runInContext(part('async function pollRun(', 'function syncRunFilterControls(')
+ +part('function renderRestoreProgress(', 'function renderRunDialog(')
+ +part('function formatBytes(value)', "$$('nav button')"),ctx);
+(async()=>{
+  await ctx.pollRun(5);
+  dialog.open=true;
+  await ctx.pollRun(6);
+  assert.deepEqual(calls,['/runs/5?include_details=false','/runs/6?include_details=false']);
+  ctx.document.hidden=true;
+  await ctx.pollRun(5);
+  assert.equal(calls.length,2);
+  ctx.document.hidden=false;
+  await ctx.pollRun(5);
+  assert.equal(calls[2],'/runs/5?live=true&log_offset=73&restore_rate=true');
+  dialog.dataset.action='backup';
+  await ctx.pollRun(5);
+  assert.equal(calls[3],'/runs/5?live=true&log_offset=73');
+  const progress={phase:'restoring',bytes_per_second:2097152,average_bytes_per_second:4194304,
+                  current_bytes_per_second:10485760,eta_seconds:11};
+  const render=active=>{ctx.renderRestoreProgress({action:'restore',restore_progress:progress},active);
+                       return box.innerHTML};
+  assert.match(render(true),/Aktuelle Rate \(10 s\).*10\.0 MiB\/s/);
+  assert.match(render(true),/Durchschnittliche Rate.*4\.0 MiB\/s/);
+  ctx.currentLanguage=()=> 'en';
+  ctx.currentLocale=()=> 'en-GB';
+  assert.match(render(true),/approx\. 11 s/);
+  assert.match(render(true),/Average rate.*4\.0 MiB\/s/);
+  assert.doesNotMatch(render(false),/10\.0 MiB\/s/);
+  ctx.document.hidden=true;
+  assert.doesNotMatch(render(true),/10\.0 MiB\/s/);
+  ctx.document.hidden=false;
+  progress.current_bytes_per_second=0;
+  assert.match(render(true),/data-restore-rate>0 B\/s/);
+  progress.current_bytes_per_second=null;
+  assert.match(render(true),/data-restore-rate>–/);
+})().catch(err=>{console.error(err);process.exitCode=1});
+""", str(script)], check=True, timeout=15)

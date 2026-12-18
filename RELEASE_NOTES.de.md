@@ -1,5 +1,15 @@
 # Release Notes
 
+## v1.5.2 — Wiederherstellung, Repositories und Bedienung
+
+- Verwaltete Repositories unterstützen eine eigene Manager-Adresse für Backups. Der SSH-Endpunkt für den Restore bleibt separat einstellbar.
+- Ein verwaltetes Repository lässt sich auf dasselbe Repository über externes SSH umstellen. Die Zuordnungen bleiben erhalten. Anschließend die Verbindung prüfen.
+- Schließen beendet die Bearbeitung von Geräten, Repositories und Jobs. Der Geräte-Dialog zeigt die Fingerprint-Prüfung bei geänderter Adresse oder geändertem Port direkt an.
+- Beim Wechsel oder erneuten Auswählen eines Bereichs werden ungespeicherte Formulare zurückgesetzt. Automatische Aktualisierungen behalten laufende Eingaben bei.
+- Geräte und Backup-Jobs lassen sich in Zeitplänen per Häkchen auswählen. Beim Bearbeiten sind die bisherigen Zuordnungen markiert.
+- Die Jobansicht zeigt die aktuelle Schreibrate der letzten zehn Sekunden und den Durchschnitt getrennt. Die Restzeitschätzung ist geglättet.
+- Auf unterstützten Linux-Zielgeräten aktualisiert sich die Rate auch während großer Dateien. Die Messung läuft nur bei sichtbarer Jobansicht über die bestehende SSH-Verbindung. Ein Strich kennzeichnet fehlende Messwerte.
+
 ## v1.5.1 — Archivauswahl bei der Wiederherstellung
 
 - „Auswahl wiederherstellen“ übernimmt das gewählte Archiv und die markierten Pfade. Verspätete Antworten zu einem früheren Job oder einer früheren Auswahl können den Archivnamen nicht mehr ersetzen.

@@ -1,5 +1,15 @@
 # Release Notes
 
+## v1.5.2 — Restore throughput, repositories and forms
+
+- Managed repositories can use separate manager SSH addresses for backups and restores.
+- Switch a managed repository to the same repository over external SSH while keeping its assignments. Test the connection after switching.
+- Closing a device, repository or job editor clears the edit. The device dialog shows the SSH fingerprint prompt when the address or port changes.
+- Leaving a section or selecting it again clears unsaved entries. Automatic refreshes preserve edits.
+- Schedule forms use checkboxes for devices and backup jobs. Editing a schedule shows the existing assignments checked.
+- The job dialog separates the ten-second write rate from the average rate and smooths the remaining time estimate.
+- On supported Linux destinations the rate updates even within a large file. Sampling uses the existing SSH connection only while the job dialog is visible. A dash indicates unavailable samples.
+
 ## v1.5.1 — Archive selection during restore
 
 - “Restore selection” keeps the chosen archive and paths. Late responses for a previous job or selection can no longer replace the archive name.
