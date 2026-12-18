@@ -199,6 +199,8 @@ Each action has a name, device, command, enabled state, and a timeout from 5 to 
 
 ## Repositories
 
+Leaving a section or selecting it again in the menu discards unsaved form entries. Automatic refreshes preserve edits. After changing a device address or port, verify and confirm the new SSH fingerprint in the dialog.
+
 ### Managed repositories
 
 Managed repositories are stored below `BBM_REPOSITORY_PATH` and are served through the integrated restricted SSH service. The manager can initialize, check, compact, list archives, calculate size and administer repository access.
@@ -211,6 +213,12 @@ $HOME/.cache/borgbackup-manager/repository-ID
 ```
 
 If a managed repository was deleted at filesystem level, the UI reports **Repository missing**. A safe reset action clears stale manager state only when the target directory is present, empty and contains no Borg configuration. It never deletes repository files.
+
+In **Repositories → Edit → Backup SSH endpoint**, each managed repository can use a separate address of the same manager. Enter an IP address or DNS name with an optional port, such as `backup.example.org:2222` or `[2001:db8::8]`. Omitting the port uses the configured repository SSH port. A blank field selects the default address. Job connection tests follow this route. The Borg location, pinned key, local manager access and restore endpoint stay unchanged.
+
+If the same repository is available over SSH, choose **Edit → Type → External**, enter the existing SSH URL with username and path, and confirm the switch. Finish queued and active operations and unmount archives first. BBM changes the mapping and revokes the former local SSH access. The files stay in place. No archives are copied. Jobs, schedules, logs and stored Borg keys are retained. There is no direct switch back.
+
+Authorize the manager's public SSH key on the server and compare the fingerprint with the server's fingerprint. Run **Test connection**. If Borg reports a relocation, verify both paths and confirm the change separately for the manager and each device. Backups require a successful connection test.
 
 ### External repositories
 

@@ -226,6 +226,8 @@ Jede Aktion besitzt Name, Gerät, Befehl, Aktivstatus und ein Zeitlimit von 5 bi
 
 ### Repositories
 
+Beim Wechsel eines Bereichs oder beim erneuten Anklicken im Menü werden ungespeicherte Formulareingaben verworfen. Automatische Aktualisierungen lassen die Eingaben stehen. Nach einer Änderung der Geräteadresse oder des Ports im Dialog den neuen SSH-Fingerprint prüfen und bestätigen.
+
 Die Repository-Liste lässt sich nach Name, Bereitschaftsstatus, Typ, Anzahl zugeordneter Jobs oder gespeicherter Größe sortieren. Die Auswahl wird benutzer- und browserbezogen gespeichert. Direkt neben dem Status wird die numerische Manager-ID des Repository-Eintrags angezeigt; sie entspricht der Kennung in BBM-Cachepfaden wie `repository-<ID>`.
 
 #### Verwaltetes Repository
@@ -237,6 +239,12 @@ Ein verwaltetes Repository liegt unter dem eingebundenen Verzeichnis `/repositor
 - Repository-URL für die Clients
 - eingeschränkte `authorized_keys`-Zuordnungen
 - verschlüsselte Ablage von Passphrase oder Keyfile
+
+Unter **Repositories → Bearbeiten → SSH-Endpunkt für Backups** kann jedes verwaltete Repository eine eigene Adresse desselben Managers verwenden. Das Feld akzeptiert eine IP-Adresse oder einen DNS-Namen, optional mit Port, etwa `backup.example.org:2222` oder `[2001:db8::8]`. Ohne Port gilt der konfigurierte Repository-SSH-Port. Ein leeres Feld verwendet die Standardadresse. Der Job-Verbindungstest folgt dieser Route. Die Borg-Adresse, der erwartete Hostschlüssel, lokale Manager-Zugriffe und der Restore-Endpunkt bleiben unverändert.
+
+Für dasselbe Repository auf einem externen SSH-Server unter **Bearbeiten → Typ → Extern** die vorhandene SSH-URL mit Benutzer und Pfad eintragen und den Wechsel bestätigen. Zuerst laufende und wartende Aktionen abschließen und Archive aushängen. BBM ändert nur die Zuordnung und beendet die bisherige lokale SSH-Freigabe. Die Daten bleiben am bisherigen Ort. Die Umstellung kopiert keine Archive. Jobs, Zeitpläne, Protokolle und gespeicherte Borg-Schlüssel bleiben erhalten. Ein direkter Wechsel zurück ist nicht vorgesehen.
+
+Anschließend den öffentlichen SSH-Schlüssel des Managers am externen Server autorisieren und den Fingerprint mit dem des Servers vergleichen. **Verbindung prüfen** ausführen. Falls Borg einen Standortwechsel meldet, den alten und neuen Pfad prüfen und für Manager und Geräte separat bestätigen. Erst nach erfolgreicher Prüfung ist das Repository wieder für Backups bereit.
 
 #### Externes Repository
 
