@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.5.2 — Restore throughput
+
+- The job dialog separates the ten-second write rate from the average rate and smooths the remaining time estimate.
+- On supported Linux destinations the rate updates even within a large file. Sampling uses the existing SSH connection only while the job dialog is visible. A dash indicates unavailable samples.
+
 ## v1.5.1 — Archive selection during restore
 
 - “Restore selection” keeps the chosen archive and paths. Late responses for a previous job or selection can no longer replace the archive name.

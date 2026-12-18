@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.5.2 — Übertragungsrate bei der Wiederherstellung
+
+- Die Jobansicht zeigt die aktuelle Schreibrate der letzten zehn Sekunden und den Durchschnitt getrennt. Die Restzeitschätzung ist geglättet.
+- Auf unterstützten Linux-Zielgeräten aktualisiert sich die Rate auch während großer Dateien. Die Messung läuft nur bei sichtbarer Jobansicht über die bestehende SSH-Verbindung. Ein Strich kennzeichnet fehlende Messwerte.
+
 ## v1.5.1 — Archivauswahl bei der Wiederherstellung
 
 - „Auswahl wiederherstellen“ übernimmt das gewählte Archiv und die markierten Pfade. Verspätete Antworten zu einem früheren Job oder einer früheren Auswahl können den Archivnamen nicht mehr ersetzen.
