@@ -1557,8 +1557,49 @@ function toggleJobActions(id) {
 
 
 
-function selectedNumberValues(select) {
-  return [...select.selectedOptions].map((option) => Number(option.value)).filter((value) => Number.isInteger(value) && value > 0);
+function scheduleChoiceIds(list) {
+  return [...list.querySelectorAll('input:checked')].map((box) => Number(box.value));
+}
+
+function updateScheduleCount(list) {
+  const count = list.querySelectorAll('input:checked').length;
+  list.closest('fieldset').querySelector('legend span').textContent = `${count} ausgewählt`;
+}
+
+function renderScheduleChoices(list, name, entries, emptyText, ids = scheduleChoiceIds(list)) {
+  const selected = new Set(ids);
+  const scroll = ids.length ? list.scrollTop : 0;
+  const focused = list.contains(document.activeElement) ? document.activeElement.value : null;
+  list.innerHTML = entries.map(({id, name: label, detail}) =>
+    `<label class="check"><input type="checkbox" name="${name}" value="${id}"><span data-i18n-skip>${esc(label)}${detail ? ` <small>· ${esc(detail)}</small>` : ''}</span></label>`
+  ).join('') || `<p class="hint">${esc(emptyText)}</p>`;
+  for (const box of list.querySelectorAll('input')) {
+    box.checked = selected.has(Number(box.value));
+    if (box.value === focused) box.focus({preventScroll: true});
+  }
+  list.scrollTop = scroll;
+  updateScheduleCount(list);
+}
+
+function fillScheduleChoices(schedule) {
+  const hosts = state.hosts.map(({id, name, address}) => ({id, name, detail: address}));
+  const jobs = state.jobs.map(({id, name, repository_id, host_id}) => ({
+    id, name, detail: jobTargetLabel(repository_id, host_id),
+  }));
+  renderScheduleChoices($('#schedule-host-options'), 'target_host_ids', hosts, 'Noch keine Geräte angelegt.', schedule?.target_host_ids);
+  renderScheduleChoices($('#schedule-job-options'), 'target_job_ids', jobs, 'Noch keine Backup-Jobs angelegt.', schedule?.target_job_ids);
+}
+
+function scheduleTargets(form) {
+  const mode = form.elements.target_mode.value;
+  const hosts = mode === 'hosts' ? scheduleChoiceIds(form.querySelector('#schedule-host-options')) : [];
+  const jobs = mode === 'jobs' ? scheduleChoiceIds(form.querySelector('#schedule-job-options')) : [];
+  if (mode === 'hosts' && !hosts.length) throw new Error('Mindestens ein Gerät auswählen');
+  if (mode === 'jobs' && !jobs.length) throw new Error('Mindestens einen Backup-Job auswählen');
+  return {
+    target_mode: mode, target_host_ids: hosts, target_job_ids: jobs,
+    target_repository_id: mode === 'repository' ? Number(form.elements.target_repository_id.value) || null : null,
+  };
 }
 
 function toggleScheduleTarget() {
@@ -1622,6 +1663,7 @@ function resetScheduleForm() {
   form.elements.target_mode.value = 'hosts';
   $('#schedule-form-title').textContent = 'Zentralen Zeitplan erstellen';
   $('#cancel-schedule-edit').classList.add('hidden');
+  fillScheduleChoices({target_host_ids: [], target_job_ids: []});
   setScheduleEditor(null);
   toggleScheduleTarget();
 }
@@ -1635,9 +1677,8 @@ function editSchedule(id) {
   form.elements.target_mode.value = schedule.target_mode;
   form.elements.parallel_limit.value = String(schedule.parallel_limit || 0);
   form.elements.enabled.checked = schedule.enabled;
-  [...form.elements.target_host_ids.options].forEach((option) => { option.selected = schedule.target_host_ids.includes(Number(option.value)); });
+  fillScheduleChoices(schedule);
   form.elements.target_repository_id.value = schedule.target_repository_id || '';
-  [...form.elements.target_job_ids.options].forEach((option) => { option.selected = schedule.target_job_ids.includes(Number(option.value)); });
   setScheduleEditor(schedule.expressions);
   toggleScheduleTarget();
   $('#schedule-form-title').textContent = 'Zeitplan bearbeiten';
@@ -1701,22 +1742,25 @@ function replaceOptions(select, html) {
   else if ([...select.options].some((option) => selected.has(option.value))) select.value = [...selected][0];
 }
 
+function jobTargetLabel(repositoryId, hostId) {
+  const repo = state.repos.find((item) => item.id === repositoryId);
+  const host = state.hosts.find((item) => item.id === hostId);
+  return `${repo?.name || '?'} · ${host?.name || '?'}`;
+}
+
 function fillSelects(skipView = null) {
   const hosts = state.hosts.map((item) => `<option value="${item.id}">${esc(item.name)}</option>`).join('');
   const repos = state.repos.map((item) => `<option value="${item.id}">${esc(item.name)}</option>`).join('');
-  const jobs = state.jobs.map((job) => {
-    const repo = state.repos.find((item) => item.id === job.repository_id);
-    const host = state.hosts.find((item) => item.id === job.host_id);
-    return `<option value="${job.id}">${esc(job.name)} · ${esc(repo?.name || '?')} · ${esc(host?.name || '?')}</option>`;
-  }).join('');
+  const jobs = state.jobs.map((job) =>
+    `<option value="${job.id}">${esc(job.name)} · ${esc(jobTargetLabel(job.repository_id, job.host_id))}</option>`
+  ).join('');
   if (skipView !== 'jobs' && !dirtyViews.has('jobs')) {
     $$('select[name=host_id]').forEach((select) => replaceOptions(select, hosts));
     $$('select[name=repository_id]').forEach((select) => replaceOptions(select, repos));
   }
   if (skipView !== 'schedules' && !dirtyViews.has('schedules')) {
-    replaceOptions($('#schedule-form select[name=target_host_ids]'), hosts);
+    fillScheduleChoices();
     replaceOptions($('#schedule-form select[name=target_repository_id]'), repos);
-    replaceOptions($('#schedule-form select[name=target_job_ids]'), jobs);
   }
   if (skipView !== 'restore' && !dirtyViews.has('restore')) {
     const job = $('#restore-form').elements.job_id;
@@ -3873,14 +3917,10 @@ $('#schedule-form').onsubmit = async (event) => {
   try {
     const expressions = buildScheduleExpressions();
     if (!expressions.length) throw new Error('Mindestens eine Ausführungszeit festlegen');
-    const mode = form.elements.target_mode.value;
     const payload = {
       name: form.elements.name.value.trim(),
       expressions: expressions.join(';'),
-      target_mode: mode,
-      target_host_ids: mode === 'hosts' ? selectedNumberValues(form.elements.target_host_ids) : [],
-      target_repository_id: mode === 'repository' ? Number(form.elements.target_repository_id.value) || null : null,
-      target_job_ids: mode === 'jobs' ? selectedNumberValues(form.elements.target_job_ids) : [],
+      ...scheduleTargets(form),
       parallel_limit: Number(form.elements.parallel_limit.value) || 0,
       enabled: form.elements.enabled.checked,
     };
@@ -4856,6 +4896,7 @@ $('#repo-form').elements.scan_external_host_key.onchange = toggleRepositoryMode;
 $('#cancel-job-edit').onclick = () => state.entityEditForm === $('#job-form') ? closeEntityEditDialog() : resetJobForm();
 $('#cancel-schedule-edit').onclick = resetScheduleForm;
 $('#schedule-target-mode').onchange = toggleScheduleTarget;
+for (const list of $$('.schedule-options')) list.onchange = () => updateScheduleCount(list);
 $('#job-form').elements.compression.onchange = toggleCompressionMode;
 $('#backup-limits').addEventListener('input', () => syncBackupLimits($('#job-form')));
 $('#backup-limits').addEventListener('invalid', () => { $('#backup-limits').open = true; }, true);

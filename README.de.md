@@ -494,6 +494,8 @@ Die Bestätigung ist technisch eine Aktion des jeweiligen Geräts für das Repos
 
 ### Zentrale Zeitpläne
 
+Bei „Ausgewählte Geräte“ und „Ausgewählte Backup-Jobs“ kannst du mehrere Einträge einzeln anhaken. Ein Klick auf die Zeile schaltet das Häkchen um. Die Zahl neben der Überschrift zeigt, wie viele Einträge ausgewählt sind.
+
 Zeitpläne werden im eigenen Bereich **Zeitpläne** verwaltet. Ein Zeitplan kann auf drei Arten zugeordnet werden:
 
 - einzelne oder mehrere Geräte: erfasst alle aktiven Jobs dieser Geräte

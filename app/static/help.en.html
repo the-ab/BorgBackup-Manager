@@ -56,6 +56,7 @@
 
   <section id="help-schedules" class="help-section"><h3>7. Central schedules</h3>
     <p>Schedules are managed independently of jobs. They can target selected devices, selected jobs or all jobs in a repository; later matching jobs are included automatically. A job without assignment remains manual.</p>
+    <p>For “Selected devices” and “Selected backup jobs”, click anywhere in a row to toggle its checkbox. The count next to the heading shows how many entries are selected.</p>
     <p>Daily, weekdays, weekends, selected weekdays, monthly and custom cron expressions are supported, including multiple times. Schedules can be enabled individually. A schedule runs in phases: all backups first, then all configured prune runs, followed by at most one compact per affected repository. Manual jobs may optionally enable prune and then compact in their retention settings; the repository remains reserved until that chain finishes. Each schedule can also define its own concurrency cap: <code>0</code> uses only the global limit, while <code>1</code> queues jobs across different repositories one after another. Manual source-statistics scans count against the global limit and also have their own cap (default 1), while not reserving repository or mount capacity.</p>
   </section>
 

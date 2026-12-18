@@ -283,9 +283,15 @@
 <label>Maximal parallele Ausführungen<input max="64" min="0" name="parallel_limit" type="number" value="0"/><span>0 = nur globale Grenze</span></label>
 </div>
 <div class="schedule-create-details">
-<div class="schedule-target" id="schedule-target-hosts"><label>Geräte <span>(Mehrfachauswahl möglich)</span><select multiple="" name="target_host_ids" size="6"></select></label></div>
+<fieldset class="schedule-target schedule-choices" id="schedule-target-hosts">
+<legend>Geräte <span aria-live="polite">0 ausgewählt</span></legend>
+<div class="schedule-options" id="schedule-host-options"></div>
+</fieldset>
 <div class="schedule-target hidden" id="schedule-target-repository"><label>Repository<select name="target_repository_id"></select></label><p class="hint">Erfasst automatisch alle aktiven Backup-Jobs dieses Repositorys – auch später neu angelegte.</p></div>
-<div class="schedule-target hidden" id="schedule-target-jobs"><label>Backup-Jobs <span>(Mehrfachauswahl möglich)</span><select multiple="" name="target_job_ids" size="7"></select></label></div>
+<fieldset class="schedule-target schedule-choices hidden" id="schedule-target-jobs">
+<legend>Backup-Jobs <span aria-live="polite">0 ausgewählt</span></legend>
+<div class="schedule-options" id="schedule-job-options"></div>
+</fieldset>
 <section class="schedule-editor" id="schedule-editor">
 <div class="schedule-editor-head"><div><b>Ausführungszeiten</b><span>Mehrere Uhrzeiten pro Tag sind möglich.</span></div><button class="secondary" id="add-schedule-time" type="button">Uhrzeit hinzufügen</button></div>
 <div class="schedule-times" id="schedule-times"></div>

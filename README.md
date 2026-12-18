@@ -282,6 +282,8 @@ Deleting a job does not automatically delete its archives.
 
 ## Schedules
 
+For “Selected devices” and “Selected backup jobs”, click anywhere in a row to toggle its checkbox. The count next to the heading shows how many entries are selected.
+
 Schedules are managed centrally and can target selected jobs, selected devices, or all jobs belonging to a repository. Jobs without an active schedule remain manual.
 
 A backup job may belong to only one active schedule. Multiple execution times for the same job are configured inside that schedule.

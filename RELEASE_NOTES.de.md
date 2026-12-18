@@ -1,7 +1,8 @@
 # Release Notes
 
-## v1.5.2 — Übertragungsrate bei der Wiederherstellung
+## v1.5.2 — Wiederherstellung und Zeitpläne
 
+- Geräte und Backup-Jobs lassen sich in Zeitplänen per Häkchen auswählen. Beim Bearbeiten sind die bisherigen Zuordnungen markiert.
 - Die Jobansicht zeigt die aktuelle Schreibrate der letzten zehn Sekunden und den Durchschnitt getrennt. Die Restzeitschätzung ist geglättet.
 - Auf unterstützten Linux-Zielgeräten aktualisiert sich die Rate auch während großer Dateien. Die Messung läuft nur bei sichtbarer Jobansicht über die bestehende SSH-Verbindung. Ein Strich kennzeichnet fehlende Messwerte.
 
