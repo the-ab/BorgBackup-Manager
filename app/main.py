@@ -45,6 +45,7 @@ from app.archive_mounts import (
 from app.archive_metadata import annotate_archive_devices, infer_archive_device, sort_archives_newest_first
 from app.borg_compat import classify_borg_version, parse_borg_version, version_tuple
 from app.backup_watch import get_run_watch
+from app.restore_rate import sample_restore_rate
 from app.borg_progress import get_run_item_activity, get_run_network_activity, get_run_progress, get_run_restore_progress
 from app.backup_eta import estimate_fixed_baseline_remaining, source_stats_limitations
 from app.manager_backup_progress import begin_task as begin_manager_backup_task, current_task as current_manager_backup_task, fail_task as fail_manager_backup_task, finish_task as finish_manager_backup_task, get_task as get_manager_backup_task, update_task as update_manager_backup_task
@@ -4136,6 +4137,12 @@ def run_json(
                 "percent": 100.0 if phase == "finished" and total_bytes else percent,
             }
 
+    if restore_progress is not None:
+        # Keep the existing API field for older consumers. A finished run has
+        # only an average, never a current transfer rate.
+        restore_progress["average_bytes_per_second"] = restore_progress["bytes_per_second"]
+        restore_progress["current_bytes_per_second"] = None
+
     bbm_network = sample_manager_network() if active and log_offset is not None else None
 
     return {
@@ -4342,11 +4349,14 @@ def cleanup_runs(data: RunCleanupIn):
 
 
 @app.get("/api/runs/{run_id}", dependencies=admin_protected)
-def get_run(run_id: int, include_details: bool = True, live: bool = False, log_offset: int | None = None):
+def get_run(
+    run_id: int, include_details: bool = True, live: bool = False,
+    log_offset: int | None = None, restore_rate: bool = False,
+):
     with SessionLocal() as db:
         row = db.scalar(select(Run).options(joinedload(Run.job)).where(Run.id == run_id))
         if not row: raise HTTPException(404, "Run not found")
-        return run_json(
+        result = run_json(
             row,
             include_details=include_details,
             # Active live polling needs a representative head/tail window, not
@@ -4355,6 +4365,10 @@ def get_run(run_id: int, include_details: bool = True, live: bool = False, log_o
             log_offset=log_offset if live else None,
             retention_protected=row.id in retained_run_ids_for_existing_jobs(db),
         )
+        if (restore_rate and live and log_offset is not None and include_details
+                and row.status == "running" and result.get("restore_progress") is not None):
+            sample_restore_rate(row.id, result["restore_progress"])
+        return result
 
 
 @app.get("/api/backups", dependencies=admin_protected)

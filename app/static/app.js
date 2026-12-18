@@ -1134,8 +1134,9 @@ async function pollRun(runId) {
       state.liveLogRequestPending = true;
       ownsLiveRequest = true;
     }
+    const measureRestore = requestLiveLog && $('#log-dialog').dataset.action === 'restore';
     const liveQuery = requestLiveLog
-      ? `?live=true&log_offset=${requestedOffset}`
+      ? `?live=true&log_offset=${requestedOffset}${measureRestore ? '&restore_rate=true' : ''}`
       : '?include_details=false';
     let run = await api('/runs/' + runId + liveQuery);
     updateActiveRun(run);
@@ -3141,7 +3142,11 @@ function renderRestoreProgress(run, active) {
   const remainingBytes = Math.max(0, totalBytes - processedBytes);
   const percent = progress.percent == null ? null : Number(progress.percent);
   const eta = progress.eta_seconds == null ? null : Number(progress.eta_seconds);
-  const speed = Math.max(0, Number(progress.bytes_per_second || 0));
+  const current = active && phase === 'restoring' ? progress.current_bytes_per_second : null;
+  const average = progress.average_bytes_per_second ?? progress.bytes_per_second;
+  const rateHint = english
+    ? 'Estimated from the Borg process on the destination over the last 10 seconds. Available while this dialog is visible on supported systems.'
+    : 'Geschätzte Schreibrate des Borg-Prozesses am Ziel über die letzten 10 Sekunden. Auf unterstützten Systemen bei sichtbarem Dialog verfügbar.';
   const filesLabel = totalFiles > 0
     ? `${processedFiles.toLocaleString(currentLocale())} / ${totalFiles.toLocaleString(currentLocale())}`
     : processedFiles.toLocaleString(currentLocale());
@@ -3157,15 +3162,16 @@ function renderRestoreProgress(run, active) {
   const etaLabel = Number.isFinite(eta) && eta >= 0
     ? `${english ? 'approx.' : 'ca.'} ${formatDuration(eta)}`
     : (english ? 'not calculable yet' : 'noch nicht berechenbar');
-  const speedLabel = speed > 0 ? `${formatBytes(speed)}/s` : '–';
+  const rateLabel = (value) => Number.isFinite(value) && value >= 0 ? `${formatBytes(value)}/s` : '–';
   box.innerHTML = `
     <div class="backup-progress-head"><strong>${english ? 'Restore progress' : 'Restore-Fortschritt'}</strong><span>${esc(percentLabel)}</span></div>
     ${progressTag}
-    <div class="backup-progress-grid">
+    <div class="backup-progress-grid restore-progress-grid">
       <div><span>${english ? 'Files / objects' : 'Dateien / Objekte'}</span><strong>${esc(filesLabel)}</strong></div>
       <div><span>${english ? 'Processed size' : 'Verarbeitete Größe'}</span><strong>${esc(sizeLabel)}</strong></div>
       <div><span>${english ? 'Remaining size' : 'Verbleibende Größe'}</span><strong>${totalBytes > 0 ? esc(formatBytes(remainingBytes)) : '–'}</strong></div>
-      <div><span>${english ? 'Current rate' : 'Aktuelle Rate'}</span><strong>${esc(speedLabel)}</strong></div>
+      <div title="${esc(rateHint)}"><span>${english ? 'Current rate' : 'Aktuelle Rate'} (10 s)</span><strong>${esc(rateLabel(current))}</strong></div>
+      <div><span>${english ? 'Average rate' : 'Durchschnittliche Rate'}</span><strong>${esc(rateLabel(average > 0 ? average : null))}</strong></div>
       <div class="backup-progress-eta"><span>${english ? 'Remaining estimate' : 'Restzeitschätzung'}</span><strong>${esc(etaLabel)}</strong></div>
     </div>
     <div class="backup-progress-path"><span>${english ? 'Phase' : 'Phase'}</span><strong>${esc(phaseLabels[phase] || phase)}</strong></div>
@@ -3173,6 +3179,7 @@ function renderRestoreProgress(run, active) {
 }
 
 function renderRunDialog(run, {appendLog = false} = {}) {
+  $('#log-dialog').dataset.action = run.action;
   $('#log-dialog h2').textContent = `${run.job_name || 'Repository-Verwaltung'} · ${runActionLabel(run.action)}`;
   $('#log-content').classList.toggle('archive-diff-output', run.action === 'diff-archives');
   // An incremental response may intentionally contain no new file bytes. In

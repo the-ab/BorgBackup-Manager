@@ -61,6 +61,7 @@ from app.repository_state import (
     require_initializable_managed_repository,
 )
 from app.run_logs import RunLogWriter, append_run_log
+from app.restore_rate import publish_meter
 from app.runner import (
     Command,
     CommandCancelled,
@@ -1644,7 +1645,10 @@ async def _execute_run_inner(
         if command.restore_target is not None:
             restore_path = await asyncio.to_thread(_restore_target_connection, command, repository_id)
             log_writer.append(f"ZIELGERÄT: {command.restore_target.name}\n")
-        with _restore_key_lease(run_id, restore_path, command.restore_repository_public_key):
+        with (
+            _restore_key_lease(run_id, restore_path, command.restore_repository_public_key),
+            publish_meter(run_id, command.restore_meter),
+        ):
             code, output, error = await execute(
                 command,
                 on_output=append_output,
