@@ -151,6 +151,8 @@
 </select></label>
 </div>
 <div id="repo-restore-ssh-fields">
+<label>SSH-Endpunkt für Backups<input name="backup_ssh_endpoint" maxlength="259" autocomplete="off" spellcheck="false" placeholder="Standard übernehmen" aria-describedby="repo-backup-ssh-help"/></label>
+<p class="hint" id="repo-backup-ssh-help">Adresse desselben Managers für Backup-Geräte, optional mit Port. Ohne Port gilt der konfigurierte SSH-Port. Leer lassen für die Standardadresse.</p>
 <label>SSH-Endpunkt für den Restore<input name="restore_ssh_endpoint" maxlength="259" autocomplete="off" spellcheck="false" placeholder="Standard übernehmen" aria-describedby="repo-restore-ssh-help"/></label>
 <p class="hint" id="repo-restore-ssh-help">Leer lassen für den Standard. Für ein anderes Netz die Adresse desselben Managers eintragen, optional mit Port, z. B. backup.example.org:2222. Backups bleiben unverändert.</p>
 </div>

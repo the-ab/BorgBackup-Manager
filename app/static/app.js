@@ -1344,7 +1344,7 @@ function renderRepos() {
   const visibleRepositories = state.repos.filter((repo) => {
     if (!repositoryQuery) return true;
     const repositoryType = repo.managed ? 'verwaltet managed' : 'extern external ssh';
-    const searchable = [repo.id, repo.name, repo.location, repo.encryption_mode, repositoryType]
+    const searchable = [repo.id, repo.name, repo.location, repo.backup_ssh_endpoint, repo.encryption_mode, repositoryType]
       .map((value) => String(value ?? '')).join(' ').toLocaleLowerCase(currentLocale());
     return searchable.includes(repositoryQuery);
   });
@@ -1407,7 +1407,7 @@ function renderRepos() {
       <td data-label="Status / ID" class="repo-status-cell"><div class="repo-status-id"><span class="badge ${status.className}">${status.label}</span><code title="Manager-Repository-ID">#${repo.id}</code></div>${errorInfo}</td>
       <td data-label="Belegung" class="repo-storage-cell">${storageInfo}</td>
       <td data-label="Repository"><button class="entity-link" ${bbmAction('editRepository', repo.id)}>${esc(repo.name)}</button><small>${repo.managed ? 'verwaltet' : 'extern'} · ${esc(repo.encryption_mode)}</small>${keyInfo}${guardInfo}</td>
-      <td data-label="Pfad/Zugriff"><code class="repo-location">${esc(repo.location)}</code><small>${repo.managed ? 'direkt im Manager-Container' : 'Managerzugriff per SSH'}</small></td>
+      <td data-label="Pfad/Zugriff"><code class="repo-location">${esc(repo.location)}</code>${repo.managed && repo.backup_ssh_endpoint ? `<small>Backup-SSH <code>${esc(repo.backup_ssh_endpoint)}</code></small>` : ''}<small>${repo.managed ? 'direkt im Manager-Container' : 'Managerzugriff per SSH'}</small></td>
       <td data-label="Nutzung">${jobs.length} Job(s)<small>${hosts} Gerät(e)</small></td>
       <td data-label="Größe" class="repo-size-cell">${sizeInfo}</td>
       <td data-label="Aktionen"><div class="table-actions repo-table-actions">${initButton}<button class="secondary" ${bbmAction('testRepository', repo.id)} ${repo.enabled ? '' : 'disabled'}>Verbindung prüfen</button>${locationButton}${cacheButton}${!repo.managed && repo.external_ssh_public_key ? `<button class="secondary" ${bbmAction('copyRepositoryPublicKey', repo.id)}>Public Key</button>` : ''}${sizeButton}${compactButton}<button class="secondary" ${bbmAction('openRepositoryArchives', repo.id)} ${repositoryReady ? '' : 'disabled'}>Archive</button><button class="secondary" ${bbmAction('editRepository', repo.id)}>Bearbeiten</button><button class="${repo.enabled ? 'danger ghost' : 'secondary'}" ${bbmAction('setRepositoryEnabled', repo.id, !repo.enabled)}>${repo.enabled ? 'Deaktivieren' : 'Aktivieren'}</button><button class="danger ghost" ${bbmAction('removeEntity', 'repositories', repo.id)}>Löschen</button></div></td>
@@ -3634,6 +3634,7 @@ function editRepository(id) {
   const form = $('#repo-form');
   form.elements.id.value = repo.id; form.elements.import_directory.value = ''; form.elements.name.value = repo.name;
   form.elements.managed.value = String(repo.managed); form.elements.location.value = repo.managed ? '' : repo.location;
+  form.elements.backup_ssh_endpoint.value = repo.backup_ssh_endpoint || '';
   form.elements.restore_ssh_endpoint.value = repo.restore_ssh_endpoint || '';
   const serverVersion = form.elements.borg_server_version;
   const customBorgPath = !repo.managed && repo.borg_server_version === null;
@@ -3725,6 +3726,7 @@ function toggleRepositoryMode() {
   const importing = Boolean(form.elements.import_directory.value);
   $('#repo-external-fields').classList.toggle('hidden', managed);
   $('#repo-restore-ssh-fields').classList.toggle('hidden', !managed);
+  form.elements.backup_ssh_endpoint.disabled = !managed;
   form.elements.restore_ssh_endpoint.disabled = !managed;
   $('#repo-storage-guard-fields').classList.remove('hidden');
   $('#repo-storage-guard-help').classList.remove('hidden');
@@ -3882,6 +3884,7 @@ bindForm('#repo-form', (form) => {
   const fields = {
     name: form.get('name'), enabled: existing ? Boolean(existing.enabled) : true,
     encryption_mode: encryption, passphrase: form.get('passphrase') || null, keyfile: form.get('keyfile') || null,
+    backup_ssh_endpoint: managed || importDirectory ? (form.get('backup_ssh_endpoint')?.trim() || null) : undefined,
     restore_ssh_endpoint: managed || importDirectory ? (form.get('restore_ssh_endpoint')?.trim() || null) : undefined,
     storage_guard_enabled: guardEnabled, storage_guard_threshold_percent: guardThreshold,
   };

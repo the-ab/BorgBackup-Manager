@@ -264,6 +264,8 @@
       "Die Prüfung verwendet das tatsächliche Dateisystem dieses Repository-Verzeichnisses. Eine leere eigene Grenze übernimmt den globalen Wert.": "The check uses the actual filesystem of this repository directory. An empty custom threshold inherits the global value.",
       "URL des vorhandenen Borg-Repositorys": "Existing Borg repository URL",
       "Borg-Version auf dem Server": "Borg version on the server",
+      "SSH-Endpunkt für Backups": "Backup SSH endpoint",
+      "Adresse desselben Managers für Backup-Geräte, optional mit Port. Ohne Port gilt der konfigurierte SSH-Port. Leer lassen für die Standardadresse.": "Address of the same manager for backup devices, optionally with a port. Omitting the port uses the configured SSH port. Leave blank for the default address.",
       "SSH-Endpunkt für den Restore": "Restore SSH endpoint",
       "Standard übernehmen": "Use default",
       "Leer lassen für den Standard. Für ein anderes Netz die Adresse desselben Managers eintragen, optional mit Port, z. B. backup.example.org:2222. Backups bleiben unverändert.": "Leave blank for the default. To use another network, enter an address of the same manager, optionally with a port, e.g. backup.example.org:2222. Backups are unaffected.",

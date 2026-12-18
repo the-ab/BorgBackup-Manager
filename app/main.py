@@ -132,7 +132,7 @@ from app.runner import (
     manager_archive_unmount_command,
     scan_host_key,
 )
-from app.restore_endpoint import RESTORE_ENDPOINT_KEY
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY
 from app.schemas import (
     ArchiveBulkDeleteIn,
     ArchiveExportIn,
@@ -348,6 +348,7 @@ def repo_out(
         if not row.storage_path else None
     )
     environment = json.loads(row.extra_env_json or "{}")
+    backup_endpoint = environment.pop(BACKUP_ENDPOINT_KEY, None)
     restore_endpoint = environment.pop(RESTORE_ENDPOINT_KEY, None)
     remote_path = environment.get("BORG_REMOTE_PATH") or "borg"
     server_version = None if row.storage_path else next(
@@ -355,6 +356,7 @@ def repo_out(
     )
     return RepositoryOut(
         id=row.id, name=row.name, enabled=bool(row.enabled), location=row.location,
+        backup_ssh_endpoint=backup_endpoint if row.storage_path else None,
         restore_ssh_endpoint=restore_endpoint if row.storage_path else None,
         passphrase_env=None, extra_env=environment, borg_server_version=server_version,
         encryption_mode=row.encryption_mode,
@@ -394,6 +396,17 @@ def repo_out(
         external_parallel_key=external_parallel[0] if external_parallel else None,
         external_parallel_label=external_parallel[1] if external_parallel else None,
     )
+
+
+def _managed_endpoints(data, previous: dict | None = None) -> dict[str, str]:
+    # Preserve fields omitted by older clients. Explicit null resets a route.
+    endpoints = {}
+    for field, key in (("backup_ssh_endpoint", BACKUP_ENDPOINT_KEY), ("restore_ssh_endpoint", RESTORE_ENDPOINT_KEY)):
+        saved = previous.pop(key, None) if previous is not None else None
+        value = getattr(data, field) if field in data.model_fields_set else saved
+        if value and getattr(data, "managed", True):
+            endpoints[key] = value
+    return endpoints
 
 
 async def prepare_external_repository_credentials(data, existing: Repository | None = None) -> dict[str, str | None]:
@@ -2497,7 +2510,7 @@ async def import_repository(data: RepositoryImportIn):
             name=data.name,
             enabled=data.enabled,
             location=managed_repository_location(relative_path),
-            extra_env_json=json.dumps({RESTORE_ENDPOINT_KEY: data.restore_ssh_endpoint} if data.restore_ssh_endpoint else {}),
+            extra_env_json=json.dumps(_managed_endpoints(data)),
             encryption_mode=data.encryption_mode,
             storage_path=str(storage_path),
             initialized=False,
@@ -2709,8 +2722,7 @@ async def create_repository(data: RepositoryIn):
         stored = db.get(Repository, row_id)
         if stored:
             environment = store_repository_environment(row_id, data.extra_env)
-            if data.restore_ssh_endpoint:
-                environment[RESTORE_ENDPOINT_KEY] = data.restore_ssh_endpoint
+            environment.update(_managed_endpoints(data))
             stored.extra_env_json = json.dumps(_with_borg_server_version(environment, data.borg_server_version))
             db.commit()
 
@@ -2765,15 +2777,13 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         row.storage_guard_enabled = data.storage_guard_enabled
         row.storage_guard_threshold_percent = data.storage_guard_threshold_percent
         previous_environment = json.loads(row.extra_env_json or "{}")
-        previous_endpoint = previous_environment.pop(RESTORE_ENDPOINT_KEY, None)
+        endpoints = _managed_endpoints(data, previous_environment)
         environment = (
             store_repository_environment(row_id, data.extra_env)
             if "extra_env" in data.model_fields_set else previous_environment
         )
         environment = _with_borg_server_version(environment, data.borg_server_version)
-        endpoint = data.restore_ssh_endpoint if "restore_ssh_endpoint" in data.model_fields_set else previous_endpoint
-        if data.managed and endpoint:
-            environment[RESTORE_ENDPOINT_KEY] = endpoint
+        environment.update(endpoints)
         if not data.managed:
             next_location = data.location or row.location
             next_public_key = external_credentials.get("external_ssh_public_key")

@@ -26,7 +26,7 @@ from app.external_repository import storage_probe_target_from_location
 from app.models import Host, Job, Repository
 from app.repository_cache import manager_repository_cache_dir
 from app.repository_io import Mount
-from app.restore_endpoint import RESTORE_ENDPOINT_KEY, restore_ssh_options
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY, managed_ssh_options, parse_managed_endpoint
 from app.restore_plan import RESTORE_PLAN
 from app.restore_rate import RESTORE_PROBE, RestoreMeter
 from app.schemas import validate_create_options
@@ -160,7 +160,7 @@ def _common_repository_env(repository: Repository) -> dict[str, str]:
     return env
 
 
-def _remote_env(repository: Repository, *, verbose_ssh: bool = False) -> dict[str, str]:
+def _remote_env(repository: Repository, *, verbose_ssh: bool = False, restore: bool = False) -> dict[str, str]:
     env = _common_repository_env(repository)
     if repository.id is None:
         raise ValueError("Repository must be persisted before client cache isolation is used")
@@ -180,6 +180,10 @@ def _remote_env(repository: Repository, *, verbose_ssh: bool = False) -> dict[st
             "-o IdentitiesOnly=yes -o StrictHostKeyChecking=yes "
             "-o UserKnownHostsFile=~/.ssh/bbm_repository_known_hosts"
         )
+        if not restore:
+            endpoint = json.loads(repository.extra_env_json or "{}").get(BACKUP_ENDPOINT_KEY)
+            if endpoint:
+                env["BORG_RSH"] += " " + managed_ssh_options(repository.location, endpoint)
     elif _repository_uses_ssh(repository):
         ssh_key = get_repository_secret(repository, "external_ssh_private_key")
         known_hosts = get_repository_secret(repository, "external_known_hosts")
@@ -1965,6 +1969,10 @@ exit "$bbm_rc"
                 raise ValueError("Managed repository URL has no SSH host")
             repository_host = parsed.hostname
             repository_port = parsed.port or 22
+            endpoint = json.loads(job.repository.extra_env_json or "{}").get(BACKUP_ENDPOINT_KEY)
+            if endpoint:
+                repository_host, port = parse_managed_endpoint(endpoint)
+                repository_port = port or repository_port
             checks = rf'''
 key="$HOME/{identity[2:]}"
 known="$HOME/.ssh/bbm_repository_known_hosts"
@@ -2464,7 +2472,7 @@ exit "$bbm_restore_rc"
             "python3", "-S", "-c", RESTORE_PLAN, effective_target, str(strip_components),
             conflict, "1" if dry_run else "0", f"::{archive}", *paths,
         ])
-    env = _remote_env(job.repository)
+    env = _remote_env(job.repository, restore=True)
     if repository_ssh_credentials is not None:
         env.pop("BORG_RSH", None)
         env["_BBM_EXTERNAL_SSH_KEY"], env["_BBM_EXTERNAL_KNOWN_HOSTS"] = repository_ssh_credentials
@@ -2473,7 +2481,7 @@ exit "$bbm_restore_rc"
         if endpoint:
             # Run after the credential wrapper has selected the permanent or
             # temporary SSH key. Both list and extract keep the same BORG_REPO.
-            options = restore_ssh_options(job.repository.location, endpoint)
+            options = managed_ssh_options(job.repository.location, endpoint)
             script = 'export BORG_RSH="${BORG_RSH:?}"' + shlex.quote(" " + options) + "\n" + script
     if not dry_run:
         env["_BBM_RESTORE_RATE"] = "1"
