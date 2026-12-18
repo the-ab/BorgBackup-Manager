@@ -228,17 +228,6 @@ function sortArchivesNewestFirst(archives) {
   });
 }
 
-function formatDuration(seconds) {
-  if (seconds == null) return '–';
-  if (seconds < 60) return `${seconds} s`;
-  const minutes = Math.floor(seconds / 60);
-  const rest = seconds % 60;
-  if (minutes < 60) return `${minutes} min ${rest} s`;
-  const hours = Math.floor(minutes / 60);
-  return `${hours} h ${minutes % 60} min`;
-}
-
-
 const WEEKDAY_LABELS = {mon: 'Mo', tue: 'Di', wed: 'Mi', thu: 'Do', fri: 'Fr', sat: 'Sa', sun: 'So'};
 
 function splitSchedules(value) {
@@ -1005,8 +994,15 @@ function requestViewRefresh() {
   state.refreshTimer = setTimeout(() => loadAll(true), 0);
 }
 
+function clearDisplayedRestoreRate() {
+  if (state.liveRunId == null) return;
+  const value = $('#log-dialog [data-restore-rate]');
+  if (value) value.textContent = '–';
+}
+
 document.addEventListener('visibilitychange', () => {
   if (document.hidden) {
+    clearDisplayedRestoreRate();
     stopViewRefresh();
     clearTimeout(state.systemHealthTimer);
     clearTimeout(state.headerNetworkTimer);
@@ -1175,6 +1171,7 @@ async function pollRun(runId) {
     setSyncState(`Ausführung #${runId} ${label}`, good ? 'success' : 'error');
     toast(`Ausführung #${runId} ${label}`, !good, good ? null : 6000);
   } catch (error) {
+    if (ownsLiveRequest && state.liveLogSession === liveSession) clearDisplayedRestoreRate();
     tracker.timer = setTimeout(() => pollRun(runId), 1500);
     setSyncState(`Status von Ausführung #${runId} wird erneut abgefragt …`, 'pending', true);
   } finally {
@@ -3142,7 +3139,7 @@ function renderRestoreProgress(run, active) {
   const remainingBytes = Math.max(0, totalBytes - processedBytes);
   const percent = progress.percent == null ? null : Number(progress.percent);
   const eta = progress.eta_seconds == null ? null : Number(progress.eta_seconds);
-  const current = active && phase === 'restoring' ? progress.current_bytes_per_second : null;
+  const current = active && !document.hidden && phase === 'restoring' ? progress.current_bytes_per_second : null;
   const average = progress.average_bytes_per_second ?? progress.bytes_per_second;
   const rateHint = english
     ? 'Estimated from the Borg process on the destination over the last 10 seconds. Available while this dialog is visible on supported systems.'
@@ -3170,7 +3167,7 @@ function renderRestoreProgress(run, active) {
       <div><span>${english ? 'Files / objects' : 'Dateien / Objekte'}</span><strong>${esc(filesLabel)}</strong></div>
       <div><span>${english ? 'Processed size' : 'Verarbeitete Größe'}</span><strong>${esc(sizeLabel)}</strong></div>
       <div><span>${english ? 'Remaining size' : 'Verbleibende Größe'}</span><strong>${totalBytes > 0 ? esc(formatBytes(remainingBytes)) : '–'}</strong></div>
-      <div title="${esc(rateHint)}"><span>${english ? 'Current rate' : 'Aktuelle Rate'} (10 s)</span><strong>${esc(rateLabel(current))}</strong></div>
+      <div title="${esc(rateHint)}"><span>${english ? 'Current rate' : 'Aktuelle Rate'} (10 s)</span><strong data-restore-rate>${esc(rateLabel(current))}</strong></div>
       <div><span>${english ? 'Average rate' : 'Durchschnittliche Rate'}</span><strong>${esc(rateLabel(average > 0 ? average : null))}</strong></div>
       <div class="backup-progress-eta"><span>${english ? 'Remaining estimate' : 'Restzeitschätzung'}</span><strong>${esc(etaLabel)}</strong></div>
     </div>
@@ -3343,7 +3340,12 @@ async function showRun(id) {
     if (run.log_offset != null) state.liveLogOffset = Number(run.log_offset);
     $('#log-dialog').showModal();
     document.body.classList.add('run-dialog-open');
-    if (activeRunStatus(run.status)) watchRunCompletion(runId, {areas: ['dashboard', 'runs']});
+    if (activeRunStatus(run.status)) {
+      // Start polling after the opening request has released its pending flag.
+      queueMicrotask(() => {
+        if (state.liveLogSession === liveSession) watchRunCompletion(runId, {areas: ['dashboard', 'runs']});
+      });
+    }
   } catch (error) { toast(error.message, true); }
   finally {
     if (state.liveLogSession === liveSession) state.liveLogRequestPending = false;
@@ -4731,9 +4733,10 @@ function formatDuration(value) {
   const hours = Math.floor(seconds / 3600); seconds -= hours * 3600;
   const minutes = Math.floor(seconds / 60); seconds -= minutes * 60;
   const parts = [];
-  if (hours) parts.push(`${hours} Std.`);
-  if (minutes) parts.push(`${minutes} Min.`);
-  if (seconds || !parts.length) parts.push(`${seconds < 10 && parts.length ? seconds.toFixed(1) : seconds.toFixed(0)} Sek.`);
+  const english = currentLanguage() === 'en';
+  if (hours) parts.push(`${hours} ${english ? 'h' : 'Std.'}`);
+  if (minutes) parts.push(`${minutes} ${english ? 'min' : 'Min.'}`);
+  if (seconds || !parts.length) parts.push(`${seconds < 10 && parts.length ? seconds.toFixed(1) : seconds.toFixed(0)} ${english ? 's' : 'Sek.'}`);
   return parts.join(' ');
 }
 
