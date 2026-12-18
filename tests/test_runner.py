@@ -326,7 +326,9 @@ def test_managed_backup_route_and_probe_keep_borg_location_and_host_key(job, end
         assert "hostkeyalias [nas]:2222" in config
     probe = repository_command(job, "probe").argv[-1]
     assert f"ssh-keyscan -T 10 -t ed25519 -p {port} {host}" in probe
-    for cmd in (backup_command(job), repository_command(job, "confirm-location")):
+    backup = backup_command(job)
+    assert f"bbm_net_target={host}" in backup.argv[-1]
+    for cmd in (backup, repository_command(job, "confirm-location")):
         assert f"HostName={host} -o Port={port}" in cmd.argv[-1]
     for cmd in (restore_command(job, "bbm-job-42-host-2026", [], "/srv/restore", False),
                 repository_validation_command(job.repository)):

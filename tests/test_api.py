@@ -319,7 +319,8 @@ def test_convert_managed_repository_to_ssh_keeps_data_history_and_job_links(tmp_
             db.add_all([row, host])
             db.flush()
             rid = row.id
-            job = Job(name="convert-job", host_id=host.id, repository_id=rid)
+            job = Job(name="convert-job", host_id=host.id, repository_id=rid,
+                      source_paths_json=json.dumps(["/home"]))
             plan = BackupSchedule(name="convert-plan", expressions="0 3 * * *", target_mode="repository",
                                   target_repository_id=rid, enabled=False)
             db.add_all([job, plan, HostRepositoryAccess(host_id=host.id, repository_id=rid)])
@@ -397,7 +398,22 @@ def test_convert_managed_repository_to_ssh_keeps_data_history_and_job_links(tmp_
             assert db.get(BackupSchedule, ids[1]).target_repository_id == rid
             assert db.get(Run, ids[2]).repository_id == rid
             assert db.scalar(select(HostRepositoryAccess).where(HostRepositoryAccess.repository_id == rid)) is None
+        listed = client.get("/api/jobs", headers=AUTH)
+        assert any(job["id"] == ids[0] and job["repository_id"] == rid for job in listed.json())
         assert (folder / "config").read_text() == "unchanged"
+        # This module shares its test database across clients.
+        with SessionLocal() as db:
+            job = db.get(Job, ids[0])
+            host_id = job.host_id
+            db.delete(db.get(Run, ids[2]))
+            db.delete(db.get(BackupSchedule, ids[1]))
+            db.flush()
+            db.delete(job)
+            db.flush()
+            db.delete(db.get(Repository, rid))
+            db.delete(db.get(Host, host_id))
+            db.commit()
+        main_module.delete_repository_secrets(rid)
 
 
 def test_repository_can_be_edited_without_reentering_stored_passphrase(monkeypatch):

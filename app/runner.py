@@ -118,8 +118,17 @@ def _repository_uses_ssh(repository: Repository) -> bool:
     return parsed.scheme == "ssh" or bool(re.match(r"^[^/@:]+@[^/:]+:.+", repository.location))
 
 
+def _managed_backup_endpoint(repository: Repository) -> str | None:
+    if not repository.storage_path:
+        return None
+    return json.loads(repository.extra_env_json or "{}").get(BACKUP_ENDPOINT_KEY)
+
+
 def _repository_network_host(repository: Repository) -> str | None:
     """Return the source-side network target for an SSH repository."""
+    endpoint = _managed_backup_endpoint(repository)
+    if endpoint:
+        return parse_managed_endpoint(endpoint)[0]
     location = str(repository.location or "").strip()
     parsed = urlsplit(location)
     if parsed.scheme == "ssh" and parsed.hostname:
@@ -181,7 +190,7 @@ def _remote_env(repository: Repository, *, verbose_ssh: bool = False, restore: b
             "-o UserKnownHostsFile=~/.ssh/bbm_repository_known_hosts"
         )
         if not restore:
-            endpoint = json.loads(repository.extra_env_json or "{}").get(BACKUP_ENDPOINT_KEY)
+            endpoint = _managed_backup_endpoint(repository)
             if endpoint:
                 env["BORG_RSH"] += " " + managed_ssh_options(repository.location, endpoint)
     elif _repository_uses_ssh(repository):
@@ -1969,7 +1978,7 @@ exit "$bbm_rc"
                 raise ValueError("Managed repository URL has no SSH host")
             repository_host = parsed.hostname
             repository_port = parsed.port or 22
-            endpoint = json.loads(job.repository.extra_env_json or "{}").get(BACKUP_ENDPOINT_KEY)
+            endpoint = _managed_backup_endpoint(job.repository)
             if endpoint:
                 repository_host, port = parse_managed_endpoint(endpoint)
                 repository_port = port or repository_port
