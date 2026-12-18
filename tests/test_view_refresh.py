@@ -194,6 +194,47 @@ vm.runInContext(part("const viewResources =", "async function loadRunsOnly(")
 
 
 @pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
+def test_navigation_resets_departing_forms_and_not_the_prepared_destination():
+    script = Path(__file__).parents[1] / "app/static/app.js"
+    subprocess.run(["node", "-e", r"""
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const src = require("node:fs").readFileSync(process.argv[1],"utf8");
+const resets = [];
+const current = {id:"view-hosts"};
+const restore = {dataset:{destinationMode:"target"},reset:()=>resets.push("restore"),
+  elements:{archive:{replaceChildren:()=>resets.push("archive")},target_host_id:{value:"11"}}};
+const ctx = {
+  $:s=>({".view.active":current,"#restore-form":restore,"#restore-status":{classList:{add(){}}},
+         "#archive-diff-content-only":{}})[s],
+  state:{restoreArchiveRequest:{jobId:4},entityEditForm:{}},dirtyViews:new Set(["hosts","restore"]),
+  hideToast(){}, resetHostForm:()=>resets.push("host"),resetHostSshActionForm:()=>resets.push("action"),
+  closeEntityEditDialog:()=>{ctx.state.entityEditForm=null;resets.push("dialog")},
+  closeArchiveBrowser:()=>resets.push("close"),markArchivesStale:()=>resets.push("stale"),
+  toggleRestoreDestination(){},renderRestoreTargets(){}
+};
+vm.createContext(ctx);
+vm.runInContext(src.slice(src.indexOf("let viewRevision ="),src.indexOf("function goToView(")),ctx);
+ctx.resetDepartingView("hosts");
+assert.deepEqual(resets,[]);
+ctx.resetDepartingView("hosts",true);
+assert.deepEqual(resets,["dialog","host","action"]);
+assert(!ctx.dirtyViews.has("hosts"));
+current.id="view-archives";
+ctx.resetDepartingView("restore");
+assert.deepEqual(resets.slice(3),["close","stale"]);
+assert(ctx.dirtyViews.has("restore"));
+assert.equal(restore.elements.target_host_id.value,"11");
+current.id="view-restore";
+ctx.resetDepartingView("jobs");
+assert.deepEqual(resets.slice(5),["restore","archive"]);
+assert.equal(restore.elements.target_host_id.value,"");
+assert.equal(ctx.state.restoreArchiveRequest,null);
+assert(!ctx.dirtyViews.has("restore"));
+""",str(script)],check=True)
+
+
+@pytest.mark.skipif(not shutil.which("node"), reason="Node.js is required")
 def test_restore_selection_survives_out_of_order_archive_responses():
     script = Path(__file__).parents[1] / "app/static/app.js"
     subprocess.run(["node", "-e", r"""
@@ -222,7 +263,7 @@ const ctx = {
   api:url=>new Promise((resolve,reject)=>calls.push({url,resolve,reject}))
 };
 vm.createContext(ctx);
-vm.runInContext(part("function goToView(", "async function goToRuns(") +
+vm.runInContext(part("let viewRevision =", "async function goToRuns(") +
                 part("function prepareRestore(", "function formatBytes("), ctx);
 const reply = async (call,...names) => {
   call.resolve({archives:names.map(name=>({name}))});

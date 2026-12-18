@@ -732,19 +732,88 @@ function syncSystemWorkspaceNavigation(view = hashView()) {
   });
 }
 
-function leaveEditView(nextView) {
-  const previous = $('.view.active')?.id;
-  if (previous === 'view-' + nextView) return;
-  if (state.entityEditForm) closeEntityEditDialog({restoreScroll: false});
-  if (previous === 'view-hosts' && $('#host-ssh-action-form')?.elements.id.value) resetHostSshActionForm();
-  if (previous === 'view-users' && $('#user-form')?.elements.id.value) resetUserForm();
-  if (previous === 'view-schedules' && $('#schedule-form')?.elements.id.value) resetScheduleForm();
-  if (previous === 'view-repositories' && $('#repo-form')?.elements.import_directory.value) resetRepositoryForm();
+// Only explicit navigation ends an edit. Polling, saving and internal actions
+// (including a prepared archive selection) must not clear the current form.
+let viewRevision = 0;
+function resetDepartingView(nextView, reselect = false) {
+  const previous = $('.view.active')?.id?.slice(5);
+  if (!previous || (previous === nextView && !reselect)) return;
+  viewRevision++;
+  if (state.entityEditForm) closeEntityEditDialog({reset: false, restoreScroll: false});
+  dirtyViews.delete(previous);
+  hideToast();
+  switch (previous) {
+    case 'hosts':
+      resetHostForm();
+      resetHostSshActionForm();
+      break;
+    case 'repositories':
+      resetRepositoryForm();
+      $('#repository-folder-browser').classList.add('hidden');
+      $('#repository-discovery-list').replaceChildren();
+      $('#repository-browser-list').replaceChildren();
+      break;
+    case 'jobs':
+      resetJobForm();
+      state.openJobActions.clear();
+      renderJobs();
+      break;
+    case 'schedules': resetScheduleForm(); break;
+    case 'users': resetUserForm(); break;
+    case 'runs':
+      state.runSelection.clear();
+      updateRunSelectionControls();
+      break;
+    case 'archives':
+      closeArchiveBrowser();
+      $('#archive-diff-content-only').checked = $('#archive-diff-content-only').defaultChecked;
+      markArchivesStale();
+      break;
+    case 'restore': {
+      const form = $('#restore-form');
+      state.restoreArchiveRequest = null;
+      form.reset();
+      form.elements.archive.replaceChildren();
+      form.elements.target_host_id.value = '';
+      delete form.dataset.destinationMode;
+      $('#restore-status').classList.add('hidden');
+      toggleRestoreDestination();
+      renderRestoreTargets();
+      break;
+    }
+    case 'settings':
+      state.excludeTemplateDrafts = null;
+      $('#settings-form').reset();
+      renderSettings();
+      break;
+    case 'notifications':
+      $('#notification-form').reset();
+      $('#notification-form-status').classList.add('hidden');
+      renderNotifications();
+      break;
+    case 'profile':
+      $('#profile-password-form').reset();
+      $('#profile-preferences-form').reset();
+      break;
+    case 'backups':
+      $$('#view-backups form').forEach(form => form.reset());
+      state.clientCacheInventory = null;
+      $('#client-cache-restore-list').replaceChildren();
+      $('#cache-backup-client-hosts').selectedIndex = -1;
+      for (const id of ['backup-restore-status', 'client-cache-restore-status', 'backup-upload-status']) {
+        $('#' + id).classList.add('hidden');
+      }
+      toggleCacheBackupEncryption();
+      renderCacheBackupHostOptions();
+      updateCacheRestoreControls();
+      break;
+    case 'diagnostics': resetSystemDiagnostics(); break;
+  }
 }
 
-function goToView(view, updateHash = true, preferredArchive = '') {
+function goToView(view, updateHash = true, preferredArchive = '', reselect = false) {
   if (!validView(view)) view = 'dashboard';
-  leaveEditView(view);
+  resetDepartingView(view, reselect);
   if (view === 'runs' && updateHash) setRunFilter('all');
   const systemView = isSystemView(view);
   const sidebarView = systemView ? 'settings' : view;
@@ -1002,7 +1071,7 @@ function stopViewRefresh() {
 function requestViewRefresh() {
   if ((!refreshInitialized && !refreshController) || !state.currentUser || document.hidden) return;
   stopViewRefresh();
-  state.refreshTimer = setTimeout(() => loadAll(true), 0);
+  state.refreshTimer = setTimeout(() => loadAll(false), 0);
 }
 
 function clearDisplayedRestoreRate() {
@@ -1035,17 +1104,18 @@ for (const event of ['input', 'change']) {
 }
 
 async function loadRunsOnly() {
+  const revision = viewRevision;
   const filter = state.runFilter;
   try {
     const [runs, activeRuns] = await Promise.all([
       api(`/runs?status=${encodeURIComponent(filter)}`),
       api('/runs?status=active&limit=100'),
     ]);
-    if (filter !== state.runFilter) return;
+    if (revision !== viewRevision || filter !== state.runFilter) return;
     state.runs = runs;
     setActiveRuns(activeRuns);
     renderRuns();
-  } catch (error) { toast(error.message, true); }
+  } catch (error) { if (revision === viewRevision) toast(error.message, true); }
 }
 
 
@@ -1054,6 +1124,7 @@ async function performAreaRefresh(areas, message = 'Änderungen werden übernomm
   if (!requested.size) return;
   setSyncState(message, 'pending', true);
   const active = hashView();
+  const revision = viewRevision;
   const runFilter = state.runFilter;
   const requests = [];
   const add = (name, promise) => requests.push(promise.then((value) => [name, value]));
@@ -1073,6 +1144,7 @@ async function performAreaRefresh(areas, message = 'Änderungen werden übernomm
   if (requested.has('notifications') && state.currentUser?.role === 'admin') { add('notifications', api('/notifications/settings')); add('notificationDeliveries', api('/notifications/deliveries?limit=100')); }
 
   const values = Object.fromEntries(await Promise.all(requests));
+  if (revision !== viewRevision) return;
   if (runFilter !== state.runFilter) delete values.runs;
   if ('dashboard' in values) state.dashboard = values.dashboard;
   if ('hosts' in values) state.hosts = values.hosts;
@@ -1099,9 +1171,9 @@ async function performAreaRefresh(areas, message = 'Änderungen werden übernomm
   if ('runs' in values) renderRuns();
   if ('backups' in values) renderBackups();
   if ('users' in values || 'security' in values) renderUsers();
-  if ('runStorage' in values && active === 'settings') renderSettings();
+  if ('runStorage' in values && active === 'settings' && !dirtyViews.has('settings')) renderSettings();
   if ('managerMounts' in values || 'archiveMountCapability' in values) { renderManagerArchiveMounts(); if (state.archiveData) renderArchives(); }
-  if ('notifications' in values || 'notificationDeliveries' in values) renderNotifications();
+  if (('notifications' in values || 'notificationDeliveries' in values) && !dirtyViews.has('notifications')) renderNotifications();
   if (['hosts', 'repositories', 'jobs'].some((area) => requested.has(area))) fillSelects(active);
   setSyncState(`Aktualisiert · ${new Date().toLocaleTimeString(currentLocale())}`, 'success');
 }
@@ -3567,7 +3639,9 @@ function openEntityEditDialog(form, title) {
   const dialog = $('#entity-edit-dialog');
   if (!dialog.open) dialog.showModal();
   document.body.classList.add('entity-edit-dialog-open');
-  requestAnimationFrame(() => form.querySelector('input:not([type="hidden"]), select, textarea, button')?.focus({preventScroll: true}));
+  requestAnimationFrame(() => {
+    if (state.entityEditForm === form) form.elements.name?.focus({preventScroll: true});
+  });
 }
 
 function resetHostForm() {
@@ -3690,13 +3764,15 @@ function prepareRepositoryImport(directoryName, suggestedName) {
 }
 
 async function discoverRepositories() {
+  const revision = viewRevision;
   const box = $('#repository-discovery-list');
   box.innerHTML = '<div class="empty">Repository-Verzeichnis wird durchsucht …</div>';
   try {
     const candidates = await api('/repositories/discover');
+    if (revision !== viewRevision) return;
     box.innerHTML = candidates.length ? candidates.map((item) => `<div class="entity"><div><h3>${esc(item.directory_name)}</h3><p>${esc(item.path)}</p><p>${item.repository_id ? 'Repository-ID: ' + esc(item.repository_id) : 'Borg-Konfiguration erkannt'}</p></div><div class="actions"><button data-import-directory="${esc(item.directory_name)}" data-import-name="${esc(item.suggested_name)}">Einbinden</button></div></div>`).join('') : '<div class="empty">Keine noch nicht registrierten Borg-Repositories gefunden.</div>';
     $$('[data-import-directory]').forEach((button) => button.onclick = () => prepareRepositoryImport(button.dataset.importDirectory, button.dataset.importName));
-  } catch (error) { box.innerHTML = `<div class="empty error">${esc(error.message)}</div>`; }
+  } catch (error) { if (revision === viewRevision) box.innerHTML = `<div class="empty error">${esc(error.message)}</div>`; }
 }
 
 function repositoryBrowserSuggestedName(path) {
@@ -3705,12 +3781,14 @@ function repositoryBrowserSuggestedName(path) {
 }
 
 async function browseRepositoryDirectories(path = '') {
+  const revision = viewRevision;
   const panel = $('#repository-folder-browser');
   const list = $('#repository-browser-list');
   panel.classList.remove('hidden');
   list.innerHTML = '<div class="empty">Verzeichnisinhalt wird geladen …</div>';
   try {
     const data = await api(`/repositories/browse?path=${encodeURIComponent(path)}`);
+    if (revision !== viewRevision) return;
     state.repositoryBrowserPath = data.path || '';
     $('#repository-browser-path').textContent = `/repositories${data.path ? '/' + data.path : ''}`;
     const up = $('#repository-browser-up');
@@ -3737,7 +3815,7 @@ async function browseRepositoryDirectories(path = '') {
       prepareRepositoryImport(selected, repositoryBrowserSuggestedName(selected));
       panel.classList.add('hidden');
     });
-  } catch (error) { list.innerHTML = `<div class="empty error">${esc(error.message)}</div>`; }
+  } catch (error) { if (revision === viewRevision) list.innerHTML = `<div class="empty error">${esc(error.message)}</div>`; }
 }
 
 function toggleRepositoryMode() {
@@ -3866,7 +3944,8 @@ function bindForm(selector, handler, impacts) {
   $(selector).addEventListener('submit', async (event) => {
     event.preventDefault();
     const editor = state.entityEditForm === event.target ? state.entityEditPlaceholder : null;
-    const staleEditor = () => editor && state.entityEditPlaceholder !== editor;
+    const revision = viewRevision;
+    const staleEditor = () => revision !== viewRevision || (editor && state.entityEditPlaceholder !== editor);
     if (editor) $('#entity-edit-error').classList.add('hidden');
     if (selector === '#host-form' && !event.target.elements.host_key.value) {
       const pending = Boolean(event.target.dataset.pendingHostKey);
@@ -3972,6 +4051,7 @@ $('#schedule-form').onsubmit = async (event) => {
   const release = markButtonBusy(event.submitter, 'Wird gespeichert …');
   setSyncState('Zeitplan wird gespeichert …', 'pending', true);
   const form = event.target;
+  const revision = viewRevision;
   try {
     const expressions = buildScheduleExpressions();
     if (!expressions.length) throw new Error('Mindestens eine Ausführungszeit festlegen');
@@ -3984,8 +4064,10 @@ $('#schedule-form').onsubmit = async (event) => {
     };
     const id = form.elements.id.value;
     await api(id ? `/schedules/${id}` : '/schedules', {method: id ? 'PUT' : 'POST', body: JSON.stringify(payload)});
-    toast(id ? 'Zeitplan aktualisiert' : 'Zeitplan erstellt');
-    resetScheduleForm();
+    if (revision === viewRevision && form.elements.id.value === id) {
+      toast(id ? 'Zeitplan aktualisiert' : 'Zeitplan erstellt');
+      resetScheduleForm();
+    }
     await refreshAreas(['dashboard', 'schedules', 'jobs']);
   } catch (error) { setSyncState('Zeitplan konnte nicht gespeichert werden', 'error'); toast(error.message, true); }
   finally { release(); }
@@ -3994,6 +4076,7 @@ $('#schedule-form').onsubmit = async (event) => {
 $('#user-form').onsubmit = async (event) => {
   event.preventDefault();
   const release = markButtonBusy(event.submitter, 'Wird gespeichert …');
+  const revision = viewRevision;
   setSyncState('Benutzer wird gespeichert …', 'pending', true);
   const form = new FormData(event.target); const id = form.get('id');
   try {
@@ -4007,7 +4090,11 @@ $('#user-form').onsubmit = async (event) => {
     } else {
       await api('/users', {method: 'POST', body: JSON.stringify({username: form.get('username'), role: form.get('role'), password: form.get('password'), password_confirm: form.get('password_confirm'), must_change_password: form.get('must_change_password') === 'on'})});
     }
-    toast(id ? 'Benutzer aktualisiert' : 'Benutzer angelegt'); resetUserForm(); await refreshAreas(['users', 'security']);
+    if (revision === viewRevision && event.target.elements.id.value === id) {
+      toast(id ? 'Benutzer aktualisiert' : 'Benutzer angelegt');
+      resetUserForm();
+    }
+    await refreshAreas(['users', 'security']);
   } catch (error) { setSyncState('Benutzer konnte nicht gespeichert werden', 'error'); toast(error.message, true); }
   finally { release(); }
 };
@@ -4167,6 +4254,10 @@ async function unmountManagerArchive(mountId, button = null) {
 
 
 function markArchivesStale() {
+  state.archiveRequestId++;
+  $('#load-archives').disabled = $('#refresh-archives').disabled = false;
+  $('#load-archives').textContent = 'Archive anzeigen';
+  $('#refresh-archives').textContent = 'Neu aus Repository einlesen';
   const repositoryId = +$('#archive-repository').value;
   if (repositoryId) localStorage.setItem('bbm-archive-repository', String(repositoryId));
   state.archiveData = null;
@@ -4838,8 +4929,8 @@ function formatDuration(value) {
   return parts.join(' ');
 }
 
-$$('nav button').forEach((button) => button.onclick = () => goToView(button.dataset.view));
-$$('[data-system-view]').forEach((button) => button.onclick = () => goToView(button.dataset.systemView));
+$$('nav button').forEach((button) => button.onclick = () => goToView(button.dataset.view, true, '', true));
+$$('[data-system-view]').forEach((button) => button.onclick = () => goToView(button.dataset.systemView, true, '', true));
 $('#mobile-nav-toggle').onclick = () => setMobileNavigation(!document.querySelector('aside')?.classList.contains('mobile-open'));
 window.addEventListener('resize', () => {
   if (!window.matchMedia('(max-width: 760px)').matches) setMobileNavigation(false);
@@ -5271,7 +5362,7 @@ applyTheme(document.documentElement.dataset.theme || 'light', false);
 window.BBMI18n?.setLanguage?.(currentLanguage(), false);
 
 async function logout(callServer = true) {
-  leaveEditView(null);
+  resetDepartingView(null);
   closeArchiveBrowser();
   stopViewRefresh();
   refreshInitialized = false;
@@ -5340,6 +5431,7 @@ $('#restore-form').onsubmit = async (event) => {
   const restoreMode = form.get('restore_mode');
   const targetHostId = event.target.elements.target_host_id.value;
   const paths = lines(form.get('paths'));
+  const revision = viewRevision;
   const status = $('#restore-status');
   status.classList.add('hidden');
   status.classList.remove('error-state');
@@ -5370,13 +5462,18 @@ $('#restore-form').onsubmit = async (event) => {
     };
     event.target.elements.overwrite_existing.checked = false;
     const result = await api(`/jobs/${+form.get('job_id')}/restore`, {method: 'POST', body: JSON.stringify(payload)});
+    if (revision !== viewRevision) {
+      watchRunCompletion(result.run_id, {areas: ['dashboard', 'runs']});
+      return;
+    }
     status.textContent = `${dryRun ? 'Restore-Test' : 'Wiederherstellung'} als Lauf #${result.run_id} gestartet.`;
     status.classList.remove('hidden');
     toast(`${dryRun ? 'Restore-Test' : 'Wiederherstellung'} #${result.run_id} gestartet`);
     await refreshAreas(['dashboard', 'runs'], `Lauf #${result.run_id} wurde angenommen …`);
     watchRunCompletion(result.run_id, {areas: ['dashboard', 'runs']});
-    showRun(result.run_id);
+    if (revision === viewRevision) showRun(result.run_id);
   } catch (error) {
+    if (revision !== viewRevision) return;
     status.textContent = 'Restore konnte nicht gestartet werden: ' + error.message;
     status.classList.remove('hidden'); status.classList.add('error-state');
   }
