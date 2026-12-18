@@ -635,3 +635,5 @@ def test_restore_run_json_exposes_persisted_progress_statistics():
     assert payload["restore_progress"]["phase"] == "finished"
     assert payload["restore_progress"]["percent"] == 100.0
     assert payload["restore_progress"]["processed_files"] == 12
+    assert payload["restore_progress"]["current_bytes_per_second"] is None
+    assert payload["restore_progress"]["average_bytes_per_second"] == payload["restore_progress"]["bytes_per_second"]

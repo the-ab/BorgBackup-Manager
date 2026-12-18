@@ -262,6 +262,8 @@ def test_restore_dry_run_does_not_create_target(job):
     assert 'dry_run="$2"' in remote
     assert 'if [ "$dry_run" = "1" ]' in remote
     assert remote.endswith("-- /srv/restore 1 target archive-paths")
+    assert command.restore_meter is None
+    assert "sample_restore" not in remote
 
 
 
@@ -319,6 +321,8 @@ def test_real_restore_requires_empty_non_symlink_target(job):
         False,
     )
     remote = command.argv[-1]
+    assert command.restore_meter is not None
+    assert 'sample_restore' in remote
     assert 'Restore-Ziel darf kein symbolischer Link sein' in remote
     assert 'Restore-Ziel ist nicht leer' in remote
     assert 'find "$target" -mindepth 1 -maxdepth 1 -print -quit' in remote
@@ -339,6 +343,7 @@ def test_restore_to_original_location_uses_filesystem_root_and_confirmation(job)
         restore_mode="original", overwrite_existing=True,
     )
     remote = command.argv[-1]
+    assert command.restore_meter is not None
     assert 'cd -- /' in remote
     assert remote.endswith("-- / 0 original archive-paths")
 
@@ -351,6 +356,8 @@ def test_existing_file_options_use_the_selected_restore_layout(job):
         )
         assert "BBMRESTORE" in command.argv[-1]
         assert "--patterns-from" in command.argv[-1]
+        assert command.restore_meter is not None
+        assert "sample_restore" in command.argv[-1]
         assert "2 " + option.split("_")[0] + " 0 ::bbm-job-42-host-2026" in command.argv[-1]
     with pytest.raises(ValueError):
         restore_command(job, "bbm-job-42-host-2026", [], "/srv/restore", False,
@@ -532,6 +539,8 @@ def test_managed_backup_still_runs_on_source_client(job):
     assert "repository-7" in command.argv[-1]
     assert "borgbackup-manager" in command.argv[-1]
     assert "while IFS= read -r _ <&4" in command.argv[-1]
+    assert "sample_restore" not in command.argv[-1]
+    assert command.restore_meter is None
 
 
 def test_archive_browser_uses_borg_list_without_fuse(job, monkeypatch):
