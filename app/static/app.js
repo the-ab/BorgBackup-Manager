@@ -3638,6 +3638,7 @@ async function deleteHostSshAction(id) {
 
 function resetRepositoryForm() {
   const form = $('#repo-form'); form.reset(); form.elements.id.value = ''; form.elements.import_directory.value = '';
+  form.elements.managed.options[0].textContent = 'Verwaltet – neues Repository im eingebundenen Speicher';
   form.elements.managed.disabled = false; form.elements.encryption_mode.disabled = false; form.elements.generate_external_ssh_key.checked = true; form.elements.scan_external_host_key.checked = true; form.elements.external_ssh_private_key.value = ''; form.elements.external_known_hosts.value = '';
   form.elements.storage_guard_mode.value = 'inherit'; form.elements.storage_guard_threshold_percent.value = ''; form.dataset.lastManagedMode = 'true';
   form.elements.borg_server_version.querySelector('option[value=""]').hidden = true;
@@ -3659,10 +3660,14 @@ function editRepository(id) {
   serverVersion.querySelector('option[value=""]').hidden = !customBorgPath;
   serverVersion.value = customBorgPath ? '' : (repo.borg_server_version ?? 'default');
   form.elements.encryption_mode.value = repo.encryption_mode; form.elements.passphrase.value = ''; form.elements.keyfile.value = ''; form.elements.external_ssh_private_key.value = ''; form.elements.external_known_hosts.value = '';
-  form.elements.generate_external_ssh_key.checked = false; form.elements.scan_external_host_key.checked = false;
+  form.elements.convert_to_external.checked = false;
+  form.elements.generate_external_ssh_key.checked = repo.managed;
+  form.elements.scan_external_host_key.checked = repo.managed;
   form.elements.storage_guard_mode.value = repo.storage_guard_enabled == null ? 'inherit' : (repo.storage_guard_enabled ? 'enabled' : 'disabled');
   form.elements.storage_guard_threshold_percent.value = repo.storage_guard_threshold_percent ?? '';
-  form.elements.managed.disabled = true; form.elements.encryption_mode.disabled = repo.repository_present;
+  form.elements.managed.options[0].textContent = 'Verwaltet';
+  form.elements.managed.disabled = !repo.managed;
+  form.elements.encryption_mode.disabled = repo.repository_present || repo.initialized;
   const keyInfo = $('#repo-manager-key-info');
   if (!repo.managed && repo.external_ssh_public_key) {
     keyInfo.classList.remove('hidden');
@@ -3738,6 +3743,12 @@ async function browseRepositoryDirectories(path = '') {
 function toggleRepositoryMode() {
   const form = $('#repo-form');
   const managed = form.elements.managed.value === 'true';
+  const existingRepository = state.repos.find((item) => String(item.id) === String(form.elements.id.value));
+  const converting = Boolean(existingRepository?.managed && !managed);
+  if (existingRepository?.managed) {
+    form.elements.encryption_mode.disabled = converting || existingRepository.repository_present || existingRepository.initialized;
+    if (converting) form.elements.encryption_mode.value = existingRepository.encryption_mode;
+  }
   const mode = form.elements.encryption_mode.value;
   const unencrypted = mode === 'none';
   const editing = Boolean(form.elements.id.value);
@@ -3759,7 +3770,10 @@ function toggleRepositoryMode() {
   }
   form.dataset.lastManagedMode = String(managed);
   $('#repo-passphrase-field').classList.toggle('hidden', unencrypted);
-  const existingRepository = state.repos.find((item) => String(item.id) === String(form.elements.id.value));
+  $('#repo-conversion').classList.toggle('hidden', !converting);
+  form.elements.convert_to_external.disabled = !converting;
+  form.elements.convert_to_external.required = converting;
+  if (!converting) form.elements.convert_to_external.checked = false;
   const needsKeyfile = mode.startsWith('keyfile') && (importing || !managed) && !(editing && existingRepository?.has_keyfile);
   $('#repo-keyfile-field').classList.toggle('hidden', !mode.startsWith('keyfile') || (editing && existingRepository?.has_keyfile));
   form.elements.location.required = !managed;
@@ -3916,7 +3930,7 @@ bindForm('#repo-form', (form) => {
   const id = form.get('id');
   const importDirectory = form.get('import_directory');
   const existing = state.repos.find((item) => String(item.id) === String(id));
-  const managed = existing ? existing.managed : form.get('managed') === 'true';
+  const managed = existing && !existing.managed ? false : $('#repo-form').elements.managed.value === 'true';
   const encryption = existing && $('#repo-form').elements.encryption_mode.disabled ? existing.encryption_mode : form.get('encryption_mode');
   const guardMode = form.get('storage_guard_mode');
   const guardEnabled = guardMode === 'inherit' ? null : guardMode === 'enabled';
@@ -3931,13 +3945,14 @@ bindForm('#repo-form', (form) => {
   if (importDirectory) return api('/repositories/import', {method: 'POST', body: JSON.stringify({...fields, directory_name: importDirectory})});
   return api(id ? `/repositories/${id}` : '/repositories', {method: id ? 'PUT' : 'POST', body: JSON.stringify({
     ...fields, managed, location: managed ? null : form.get('location'), passphrase_env: null,
+    convert_to_external: existing?.managed && !managed ? form.has('convert_to_external') : undefined,
     external_ssh_private_key: managed ? null : (form.get('external_ssh_private_key') || null),
     external_known_hosts: managed ? null : (form.get('external_known_hosts') || null),
     generate_external_ssh_key: !managed && form.get('generate_external_ssh_key') === 'on',
     scan_external_host_key: !managed && form.get('scan_external_host_key') === 'on',
     borg_server_version: managed ? undefined : (form.get('borg_server_version') || undefined),
   })});
-}, ['dashboard', 'repositories', 'jobs']);
+}, ['dashboard', 'repositories', 'jobs', 'hosts', 'schedules']);
 
 bindForm('#job-form', (form) => {
   const compression = form.get('compression') === 'custom' ? form.get('compression_custom').trim() : form.get('compression');

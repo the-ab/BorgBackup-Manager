@@ -676,6 +676,13 @@ def _repository_lock(repository_id: int | None) -> _AdjustableCapacity | None:
     return _capacity_semaphore(_repository_locks, (id(loop), f"repository-id:{repository_id}"), 1)
 
 
+def repository_in_use(repository_id: int) -> bool:
+    """Catch interactive access and FUSE mounts in addition to persisted runs."""
+    key = (id(asyncio.get_running_loop()), f"repository-id:{repository_id}")
+    slot = _repository_locks.get(key)
+    return bool((slot and slot.in_use) or _active_manager_archive_mount(repository_id))
+
+
 def _manager_borg_lock(repository_id: int | None) -> asyncio.Lock | None:
     """Return the one-at-a-time lock for BBM's manager-side Borg cache.
 

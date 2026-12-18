@@ -162,6 +162,11 @@
 </div>
 <p class="hint" id="repo-storage-guard-help">Verwaltete Repositorys werden lokal geprüft. Externe SSH-Repositorys können per separater <code>df</code>-Abfrage überwacht werden; bei aktivierter Sperre wird vor dem Backup und während eines laufenden Jobs alle 15 Sekunden geprüft. Eine leere eigene Grenze übernimmt den globalen Prozentwert.</p>
 <div class="hidden repository-external-fields" id="repo-external-fields">
+<div class="warning hidden" id="repo-conversion">
+<p>Nur die Verbindung wird umgestellt. Die Daten bleiben am bisherigen Ort. Die bisherige Freigabe am Manager entfällt. Jobs, Zeitpläne und Protokolle bleiben erhalten.</p>
+<p>Danach den öffentlichen Schlüssel auf dem Server hinterlegen, den Fingerprint vergleichen und die Verbindung prüfen. Bei Bedarf den neuen Standort für Manager und Geräte separat bestätigen.</p>
+<label class="check"><input name="convert_to_external" type="checkbox" disabled/> Ich bestätige den Wechsel auf dasselbe Repository über SSH.</label>
+</div>
 <label>URL des vorhandenen Borg-Repositorys<input name="location" placeholder="ssh://u123456@u123456.your-storagebox.de:23/./borg-repository"/></label>
 <label>Borg-Version auf dem Server<select name="borg_server_version" aria-describedby="repo-borg-server-version-help">
 <option value="default">Standard</option>

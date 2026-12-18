@@ -21,6 +21,7 @@ from contextlib import asynccontextmanager, contextmanager
 from collections import deque
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from urllib.parse import urlsplit
 
 from apscheduler.schedulers.asyncio import AsyncIOScheduler
 from apscheduler.triggers.cron import CronTrigger
@@ -234,6 +235,7 @@ from app.service import (
     refresh_external_repository_storage,
     reset_managed_repository_state,
     retry_run,
+    repository_in_use,
     restore_target_in_use,
     revoke_host_repository_access,
     scheduled_schedule,
@@ -2739,6 +2741,31 @@ async def create_repository(data: RepositoryIn):
 
 
 
+def _check_external_conversion(db, row: Repository, data: RepositoryUpdate) -> None:
+    if not data.convert_to_external:
+        raise HTTPException(400, "Wechsel zum externen Repository ausdrücklich bestätigen.")
+    if data.encryption_mode != row.encryption_mode:
+        raise HTTPException(400, "Die Verschlüsselung muss beim Wechsel unverändert bleiben.")
+    try:
+        target = urlsplit(data.location or "")
+        valid = (
+            target.scheme == "ssh" and target.hostname and target.username
+            and not target.hostname.startswith("-") and not target.username.startswith("-")
+            and target.password is None and target.port != 0 and not target.query and not target.fragment
+            and target.path.strip("/") and not any(c.isspace() for c in target.netloc)
+        )
+    except ValueError:
+        valid = False
+    if not valid or data.location == row.location:
+        raise HTTPException(400, "Eine externe SSH-URL mit Benutzer, Server und Repository-Pfad angeben.")
+    if (db.scalar(select(Run.id).where(
+        Run.repository_id == row.id, Run.status.in_(["queued", "running"])
+    ).limit(1)) or db.scalar(select(ManagerArchiveMount.id).where(
+        ManagerArchiveMount.repository_id == row.id, ManagerArchiveMount.status.in_(["mounting", "mounted"])
+    ).limit(1)) or repository_in_use(row.id)):
+        raise HTTPException(409, "Repository wird noch verwendet. Laufende und wartende Aktionen sowie Archiv-Mounts zuerst beenden.")
+
+
 @app.put("/api/repositories/{row_id}", response_model=RepositoryOut, dependencies=admin_protected)
 async def update_repository(row_id: int, data: RepositoryUpdate):
     secret = data.passphrase.get_secret_value() if data.passphrase else None
@@ -2747,7 +2774,10 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         row = db.get(Repository, row_id)
         if not row:
             raise HTTPException(404, "Repository not found")
-        if bool(row.storage_path) != data.managed:
+        converting = bool(row.storage_path) and not data.managed
+        if converting:
+            _check_external_conversion(db, row, data)
+        elif data.convert_to_external or bool(row.storage_path) != data.managed:
             raise HTTPException(400, "Repository type cannot be changed")
         if row.initialized and row.encryption_mode != data.encryption_mode:
             raise HTTPException(400, "Repository encryption cannot be changed after initialization")
@@ -2757,9 +2787,22 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         external_credentials: dict[str, str | None] = {}
         if not data.managed:
             try:
-                external_credentials = await prepare_external_repository_credentials(data, row)
+                external_credentials = await prepare_external_repository_credentials(data, None if converting else row)
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
+        if converting:
+            # The SSH scan can yield while another request queues work or edits this record.
+            previous_path = row.storage_path
+            db.expire_all()
+            row = db.get(Repository, row_id)
+            if not row or row.storage_path != previous_path or row.location != previous_location:
+                raise HTTPException(409, "Repository wurde zwischenzeitlich geändert. Bitte neu laden.")
+            _check_external_conversion(db, row, data)
+            # Detach only the manager mapping. Keep the directory, vault, jobs,
+            # schedules and history. Normal access sync revokes local grants.
+            row.storage_path = None
+            row.size_bytes = row.original_size_bytes = row.compressed_size_bytes = None
+            row.deduplicated_size_bytes = row.size_checked_at = row.validated_at = None
         if db.scalar(select(Run.id).where(
             Run.repository_id == row_id,
             Run.action.in_(["repository-test", "repository-confirm-location"]),
@@ -2789,7 +2832,7 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
             next_public_key = external_credentials.get("external_ssh_public_key")
             next_fingerprint = external_credentials.get("external_host_fingerprint")
             connection_changed = bool(
-                next_location != previous_location
+                converting or next_location != previous_location
                 or next_public_key != previous_external_public_key
                 or next_fingerprint != previous_external_fingerprint
             )

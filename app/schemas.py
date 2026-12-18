@@ -556,6 +556,7 @@ class RunBulkDeleteIn(BaseModel):
 
 
 class RepositoryUpdate(ManagedEndpointsIn):
+    convert_to_external: bool = False
     name: str = Field(min_length=1, max_length=100)
     enabled: bool | None = None
     location: str | None = Field(default=None, max_length=500)
