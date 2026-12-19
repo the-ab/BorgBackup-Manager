@@ -1,6 +1,6 @@
 # BorgBackup Manager — `.env` for the GHCR deployment
 
-Version v1.5.3 is published as an update ZIP and a prebuilt GHCR image from the same release commit.
+Version v1.5.4 is published as an update ZIP and a prebuilt GHCR image from the same release commit.
 
 This guide documents the `.env` configuration used together with the `compose.yaml` in this directory for a standalone deployment from the published container image.
 
@@ -38,7 +38,7 @@ Keep the host `.env` next to `compose.yaml`. Compose uses it to resolve variable
 
 | Variable | Default | Purpose |
 |---|---:|---|
-| `BBM_IMAGE_TAG` | `latest` | GHCR tag to deploy. Pin a release such as `v1.5.3` for reproducible installations. |
+| `BBM_IMAGE_TAG` | `latest` | GHCR tag to deploy. Pin a release such as `v1.5.4` for reproducible installations. |
 | `TZ` | `Europe/Berlin` | Time zone used by the Web UI, schedules, and Borg processes. Use a valid IANA time-zone name. |
 | `BBM_HTTPS_PORT` | `8443` | HTTPS Web UI port published on the Docker host. |
 | `BBM_REPOSITORY_SSH_PORT` | `2222` | SSH port published on the Docker host for Borg repository access. |
@@ -61,13 +61,13 @@ BBM_IMAGE_TAG=latest
 `latest` follows the most recently published image. Prefer a fixed release for controlled deployments:
 
 ```dotenv
-BBM_IMAGE_TAG=v1.5.3
+BBM_IMAGE_TAG=v1.5.4
 ```
 
 This selects:
 
 ```text
-ghcr.io/the-ab/borgbackup-manager:v1.5.3
+ghcr.io/the-ab/borgbackup-manager:v1.5.4
 ```
 
 ## Network and TLS
@@ -349,7 +349,7 @@ Default timeout for helper commands and archive maintenance in seconds
 BBM_COMMAND_TIMEOUT=86400
 ```
 
-This value must be positive. For `borg create`, use **Runtime and stalls** in the job editor. Existing jobs also default to unlimited runtime. BBM warns after 30 minutes without progress and stops only after at least 60 minutes of confirmed inactivity.
+This value must be positive. BBM imposes no total runtime limit on `borg create` or `borg extract` even with `BBM_COMMAND_TIMEOUT=86400`. You can set a maximum backup duration per job. The default of 0 means unlimited. Restores, dry runs and extraction for exports have no fixed deadline. This also covers preparation within the restore command. BBM warns after 30 minutes without progress and stops only after at least 60 minutes of confirmed inactivity.
 
 ## Initial Web UI settings
 

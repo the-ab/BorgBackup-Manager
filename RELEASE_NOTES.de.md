@@ -1,5 +1,11 @@
 # Release Notes
 
+## v1.5.4 — Wiederherstellungen über 24 Stunden
+
+- Das Zeitlimit für Hilfsbefehle beendet lange Wiederherstellungen, Probeläufe und das Entpacken für Exporte nicht mehr. Die bestehende Compose-Konfiguration kann bleiben.
+- Backups laufen weiterhin standardmäßig unbegrenzt. Eine bewusst gewählte maximale Gesamtlaufzeit im Job und die Stillstandsüberwachung bleiben wirksam.
+- Für zusätzliche Zielgeräte erneuert BBM die befristete SSH-Berechtigung während der Wiederherstellung und entfernt sie am Ende.
+
 ## v1.5.3 — Fehlermails und überlappende Zeitpläne
 
 - Fehlermails nennen bei aktivierter Diagnose die erkannte Ursache im Betreff und geben einen konkreten Prüfhinweis. Bei unbekannter Ursache verweist BBM auf die Ausführung.

@@ -1,6 +1,6 @@
 <article class="panel help-guide" data-i18n-skip>
   <header class="help-hero">
-    <div><p class="eyebrow">Betriebshandbuch</p><h2>BorgBackup Manager vollständig bedienen</h2><p>Diese Anleitung beschreibt den vollständigen Funktionsumfang von Version 1.5.3 – von Installation und Anmeldung über Geräte, Repositories, Jobs und Zeitpläne bis zu Archivverwaltung, Wiederherstellung, Benutzerrechten und Diagnose.</p></div>
+    <div><p class="eyebrow">Betriebshandbuch</p><h2>BorgBackup Manager vollständig bedienen</h2><p>Diese Anleitung beschreibt den vollständigen Funktionsumfang von Version 1.5.4 – von Installation und Anmeldung über Geräte, Repositories, Jobs und Zeitpläne bis zu Archivverwaltung, Wiederherstellung, Benutzerrechten und Diagnose.</p></div>
     <div class="help-version">Debian 13 · Borg 1.2–1.4 · Europe/Berlin</div>
   </header>
   <nav class="help-toc" aria-label="Inhaltsübersicht">
@@ -77,6 +77,7 @@
   </section>
 
   <section id="help-restore" class="help-section"><h3>10. Wiederherstellung</h3>
+    <p>Die Wiederherstellung hat keine feste Laufzeitgrenze. Auch nach 24 Stunden kann sie weiterlaufen. Die optionale maximale Gesamtlaufzeit im Job gilt nur für Backups. Du kannst einen Restore manuell stoppen.</p>
     <p>Unter <b>Repositories → Bearbeiten → SSH-Endpunkt für den Restore</b> kannst du für ein verwaltetes Repository eine andere Adresse desselben Managers eintragen. Der Port ist optional. Ein leeres Feld verwendet den Standard. Der Endpunkt steht beim Backup-Job in der Wiederherstellungsansicht. Teste ihn vom gewählten Zielgerät aus. Backups bleiben unverändert.</p>
     <p>Als alternatives Ziel ist standardmäßig ein leerer Ordner erforderlich. Nach einem Abbruch wähle dasselbe Archiv, Zielgerät, Verzeichnis, dieselben Pfade und dasselbe Layout. <b>Vorhandene Dateien überspringen</b> ergänzt fehlende Pfade. Auch unvollständige Dateien bleiben erhalten. Abweichende Größen werden gemeldet. Prüfe diese Dateien und stelle sie bei Bedarf gezielt mit <b>Vorhandene Dateien überschreiben</b> und ausdrücklicher Bestätigung wieder her. Während der Wiederherstellung darf das Ziel nicht anderweitig verändert werden.</p>
     <p>Job und Archiv auswählen, dann Pfade manuell eintragen oder aus dem Archivbrowser übernehmen. Unter <b>Zielgerät</b> kann ein bereits eingerichtetes, aktives Gerät ausgewählt werden. Der Zielpfad gilt auf diesem Gerät. Ein Dry-Run schreibt keine Dateien und sollte immer zuerst ausgeführt werden.</p><p><b>Live-Fortschritt:</b> Vor dem eigentlichen Restore zählt BBM die ausgewählten Dateien/Objekte und summiert deren Originalgröße in einem gestreamten Metadatenlauf. Danach zeigt der Live-Dialog Gesamt- und Restobjekte, Gesamt- und Restgröße, Prozent, Restzeit und den aktuell bearbeiteten Pfad. Die Abschlusswerte bleiben im Ausführungsprotokoll erhalten. Bei großen Auswahlen entsteht dadurch ein zusätzlicher Archiv-Metadatenlauf, die vollständige Dateiliste wird jedoch nicht in den Manager geladen.</p>
