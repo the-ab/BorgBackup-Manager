@@ -1,6 +1,6 @@
 <article class="panel help-guide" data-i18n-skip>
   <header class="help-hero">
-    <div><p class="eyebrow">Betriebshandbuch</p><h2>BorgBackup Manager vollständig bedienen</h2><p>Diese Anleitung beschreibt den vollständigen Funktionsumfang von Version 1.5.2 – von Installation und Anmeldung über Geräte, Repositories, Jobs und Zeitpläne bis zu Archivverwaltung, Wiederherstellung, Benutzerrechten und Diagnose.</p></div>
+    <div><p class="eyebrow">Betriebshandbuch</p><h2>BorgBackup Manager vollständig bedienen</h2><p>Diese Anleitung beschreibt den vollständigen Funktionsumfang von Version 1.5.3 – von Installation und Anmeldung über Geräte, Repositories, Jobs und Zeitpläne bis zu Archivverwaltung, Wiederherstellung, Benutzerrechten und Diagnose.</p></div>
     <div class="help-version">Debian 13 · Borg 1.2–1.4 · Europe/Berlin</div>
   </header>
   <nav class="help-toc" aria-label="Inhaltsübersicht">
@@ -59,6 +59,7 @@
   </section>
 
   <section id="help-schedules" class="help-section"><h3>7. Zentrale Zeitpläne</h3>
+    <p>Läuft für einen Job bereits eine Ausführung oder wartet sie in der Warteschlange, überspringt der Zeitplan diesen Job für den aktuellen Termin. Es entsteht kein zusätzlicher Lauf und keine Fehlermail. Andere Jobs bleiben eingeplant, auch auf demselben Gerät. Beim nächsten Termin prüft der Zeitplan den Job erneut.</p>
     <p>Zeitpläne werden unabhängig von Jobs verwaltet. Sie können ausgewählten Geräten, ausgewählten Jobs oder allen Jobs eines Repositorys zugeordnet werden; spätere passende Jobs werden automatisch erfasst. Ohne Zuordnung bleibt ein Job manuell.</p>
     <p>Bei „Ausgewählte Geräte“ und „Ausgewählte Backup-Jobs“ kannst du mehrere Einträge einzeln anhaken. Ein Klick auf die Zeile schaltet das Häkchen um. Die Zahl neben der Überschrift zeigt, wie viele Einträge ausgewählt sind.</p>
     <p>Unterstützt werden täglich, Montag bis Freitag, Wochenende, ausgewählte Wochentage, monatlich sowie eigene Cron-Ausdrücke mit mehreren Uhrzeiten. Zeitpläne lassen sich einzeln aktivieren und deaktivieren. Nach einer Zeitplankette kann einmalig die Repository-Größe aktualisiert werden; optional folgen Archivbereinigung und Compact. Jeder Zeitplan kann zusätzlich eine eigene Parallelitätsgrenze besitzen: <code>0</code> übernimmt nur die globale Grenze, <code>1</code> reiht auch Jobs auf unterschiedlichen Repositorys nacheinander ein.</p>
@@ -89,6 +90,7 @@
   </section>
 
     <section id="help-notifications" class="help-section"><h3>12. Benachrichtigungszentrale</h3>
+    <p>Bei fehlgeschlagenen Läufen steht die erkannte Ursache im E-Mail-Betreff. Die Mail nennt den nächsten Prüfschritt, die Laufnummer und die verfügbaren Zeitangaben. Je nach Befund kommen Rückgabecode, Fehler-ID oder Segment und Offset hinzu. Kann BBM die Ursache nicht bestimmen, verweist die Mail auf die Ausführung. BBM übernimmt keine freien Protokollzeilen in diese Fehlermails. Wenn du den gefilterten Diagnoseausschnitt abschaltest, entfallen Ursache, Prüfhinweis und Fehlerdetails.</p>
     <p>Administratoren können Backup-, Repository-, Zeitplan- und sonstige Ausführungsereignisse über SMTP, generischen JSON-Webhook, Discord oder Telegram versenden. Fehler und Warnungen sind standardmäßig ausgewählt; erfolgreiche Ereignisse können optional ergänzt werden. Warnungsnachrichten enthalten zusätzlich die konkret betroffenen Dateien beziehungsweise Pfade aus der strukturierten Borg-Warnungszusammenfassung.</p>
     <p><b>Systemstatus:</b> Die Option „Systemstatus: Störung und Entwarnung“ koppelt den echten BBM-Health-Watchdog an die aktivierten Kanäle. Datenbank, Authentifizierungs-/Security-Store, Scheduler und Repository-SSH werden unabhängig vom APScheduler überwacht. Zwei gleiche Fehlerprüfungen bestätigen eine Störung; nach zwei gesunden Prüfungen folgt einmalig die Entwarnung.</p>
     <ul><li><b>Geheimnisse:</b> SMTP-Passwort, Webhook-URL und Telegram-Token werden verschlüsselt in der Sicherheitsdatenbank gespeichert und niemals an die WebUI zurückgegeben.</li><li><b>Test:</b> Jeder aktivierte Kanal besitzt eine eigene Testfunktion.</li><li><b>Zustellungsprotokoll:</b> zeigt Erfolg oder konkrete Versandfehler, ohne den Borg-Laufstatus zu verändern.</li><li><b>Diagnoseausschnitt:</b> gefiltert und begrenzt; kann vollständig deaktiviert werden.</li><li><b>Webhook:</b> generisches JSON mit Ereignis, Schweregrad, Titel, Nachricht, Lauf-ID und Zeitstempel oder Discord-kompatibles Embed.</li></ul>

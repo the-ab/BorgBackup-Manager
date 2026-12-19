@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.5.3 — Failure emails and overlapping schedules
+
+- With diagnostics enabled, failure emails identify the detected cause in the subject and suggest a check. If the cause is unknown, BBM points to the run for review.
+- Schedules skip jobs that are already queued or running for that occurrence. Other jobs continue. A skipped job does not create a spurious failure.
+
 ## v1.5.2 — Restore throughput, repositories and forms
 
 - Managed repositories can use separate manager SSH addresses for backups and restores.

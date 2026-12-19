@@ -1,6 +1,6 @@
 <article class="panel help-guide" data-i18n-skip>
   <header class="help-hero">
-    <div><p class="eyebrow">Operations manual</p><h2>Using BorgBackup Manager</h2><p>This manual covers all features in version 1.5.2, from installation and sign-in through devices, repositories, jobs and schedules to archive management, restore, user permissions and diagnostics.</p></div>
+    <div><p class="eyebrow">Operations manual</p><h2>Using BorgBackup Manager</h2><p>This manual covers all features in version 1.5.3, from installation and sign-in through devices, repositories, jobs and schedules to archive management, restore, user permissions and diagnostics.</p></div>
     <div class="help-version">Debian 13 · Borg 1.2–1.4 · Europe/Berlin</div>
   </header>
   <nav class="help-toc" aria-label="Table of contents">
@@ -60,6 +60,7 @@
   </section>
 
   <section id="help-schedules" class="help-section"><h3>7. Central schedules</h3>
+    <p>If a job already has a queued or running execution, the schedule skips that job for this occurrence. The skip creates no extra run or failure email. Other jobs remain scheduled, even on the same device. The next occurrence checks the job again.</p>
     <p>Schedules are managed independently of jobs. They can target selected devices, selected jobs or all jobs in a repository; later matching jobs are included automatically. A job without assignment remains manual.</p>
     <p>For “Selected devices” and “Selected backup jobs”, click anywhere in a row to toggle its checkbox. The count next to the heading shows how many entries are selected.</p>
     <p>Daily, weekdays, weekends, selected weekdays, monthly and custom cron expressions are supported, including multiple times. Schedules can be enabled individually. A schedule runs in phases: all backups first, then all configured prune runs, followed by at most one compact per affected repository. Manual jobs may optionally enable prune and then compact in their retention settings; the repository remains reserved until that chain finishes. Each schedule can also define its own concurrency cap: <code>0</code> uses only the global limit, while <code>1</code> queues jobs across different repositories one after another. Manual source-statistics scans count against the global limit and also have their own cap (default 1), while not reserving repository or mount capacity.</p>
@@ -90,6 +91,7 @@
   </section>
 
     <section id="help-notifications" class="help-section"><h3>12. Notification center</h3>
+    <p>For failed runs, the email subject identifies the detected cause. The message includes a suggested check, run number and available timing information. It can also include an exit code, incident ID or segment and offset. If BBM cannot identify the cause, it points to the run for review. Failure emails do not copy raw log lines. Turning off diagnostic excerpts hides the cause, suggested check and error details.</p>
     <p>Administrators can send backup, repository, schedule and other run events through SMTP, a generic JSON webhook, Discord or Telegram. Failures and warnings are selected by default; successful events can be enabled optionally. Warning messages include the concrete affected files or paths stored in the structured Borg warning summary.</p>
     <p><b>System status:</b> The “System status: outage and recovery” option connects the real BBM health watchdog to the enabled channels. Database, authentication/security store, scheduler and repository SSH are monitored independently from APScheduler. Two matching failed checks confirm an outage; two healthy checks then produce one recovery notification.</p>
     <ul><li><b>Secrets:</b> SMTP password, webhook URL and Telegram token are encrypted in the security database and are never returned to the Web UI.</li><li><b>Testing:</b> every enabled channel has its own test action.</li><li><b>Delivery log:</b> records success or the concrete delivery error without changing the Borg run result.</li><li><b>Diagnostic excerpt:</b> filtered and bounded, and can be disabled completely.</li><li><b>Webhook:</b> generic JSON containing event, severity, title, message, run ID and timestamp, or a Discord-compatible embed.</li></ul>
