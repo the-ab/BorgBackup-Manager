@@ -62,6 +62,9 @@ class Command:
     restore_repository_public_key: str | None = None
     restore_repository_path: str | None = None
     restore_meter: RestoreMeter | None = None
+    # Set only by BBM's extraction builders. Includes preflight, dry runs,
+    # selection plans and exports, even when no progress meter is attached.
+    borg_extract: bool = False
 
 
 class CommandCancelled(RuntimeError):
@@ -2500,6 +2503,7 @@ exit "$bbm_restore_rc"
         env,
         supervised=True,
     )
+    command.borg_extract = True
     if not dry_run:
         command.restore_meter = RestoreMeter()
     return command
@@ -2526,7 +2530,9 @@ mkdir -p -- "$destination"
 cd -- "$destination"
 exec {shlex.join(extract)}
 '''.strip()
-    return repository_access_command(job.repository, ["sh", "-c", script, "--", destination])
+    command = repository_access_command(job.repository, ["sh", "-c", script, "--", destination])
+    command.borg_extract = True
+    return command
 
 
 async def execute(
@@ -2659,8 +2665,10 @@ async def execute(
         try:
             timeout = command.timeout_seconds if command.timeout_seconds is not None else COMMAND_TIMEOUT
             if command.backup_policy is not None:
-                # The global budget remains in force for non-create operations.
+                # Only the user's explicit per-job limit can cap borg create.
                 timeout = command.backup_policy.max_minutes * 60 or None
+            elif command.borg_extract:
+                timeout = None
             if abort_event is None:
                 await asyncio.wait_for(asyncio.shield(process_tasks), timeout=timeout)
             else:
