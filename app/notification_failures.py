@@ -84,8 +84,8 @@ _CAUSES = (
     Cause(("connection refused", "ssh-verbindung wurde abgelehnt"),
           ("Verbindung abgelehnt", "Zieladresse, Port und Dienst auf der Gegenstelle prüfen."),
           ("Connection refused", "Check the destination address, port and remote service.")),
-    Cause(("connection timed out", "operation timed out", "verbindung zum externen repository ist in ein zeitlimit"),
-          ("Zeitüberschreitung beim Verbindungsaufbau", "Erreichbarkeit, Port und Firewall prüfen."),
+    Cause(("connection timed out", "operation timed out", "connect timeout", "verbindung zum externen repository ist in ein zeitlimit"),
+          ("Zeitüberschreitung der Verbindung", "Erreichbarkeit, Port und Firewall prüfen."),
           ("Connection timed out", "Check connectivity, port and firewall rules.")),
     Cause(("command timed out",),
           ("Zeitlimit des Befehls erreicht", "Laufzeit, Fortschritt und eingestelltes Zeitlimit prüfen."),
@@ -99,6 +99,9 @@ _CAUSES = (
     Cause(("no such file or directory", "datei fehlt:", "[errno 2]"),
           ("Datei oder Verzeichnis fehlt", "Pfade und eingebundene Dateisysteme in der Ausführung prüfen."),
           ("File or directory missing", "Check the paths and mounted filesystems for this run.")),
+    Cause(("verwaltetes repository ist nicht verfügbar", "repository-speicherplatz konnte nicht geprüft werden"),
+          ("Repository-Speicher nicht erreichbar", "Mount und Zugriff auf das Repository am Manager prüfen."),
+          ("Repository storage unavailable", "Check the mount and repository access on the manager.")),
     Cause(("repository ist deaktiviert", "gerät ist deaktiviert", "job ist deaktiviert", "job is disabled"),
           ("Job, Gerät oder Repository deaktiviert", "Zuweisungen und Aktivierung im Zeitplan und Job prüfen."),
           ("Job, device or repository disabled", "Check assignments and enabled states in the schedule and job.")),
@@ -131,7 +134,7 @@ def _match(text: str) -> Cause | None:
     return next((cause for cause in _CAUSES if any(key in text for key in cause.markers)), None)
 
 
-def failure_summary(run: Run, language: str) -> tuple[str, list[str]]:
+def failure_summary(run: Run, language: str, *, exit_code: int | None = None) -> tuple[str, list[str]]:
     """Extract only known causes, numeric details and BBM incident references."""
     en = language == "en"
     text = ""
@@ -164,9 +167,12 @@ def failure_summary(run: Run, language: str) -> tuple[str, list[str]]:
             lines.append(("No progress for " if en else "Kein Fortschritt seit ") + minutes[1] + " min")
         else:
             lines.append(("Time limit: " if en else "Laufzeitlimit: ") + minutes[1] + " min")
-    code = re.search(r"\b(?:exit code: |rc |rückgabecode )(-?[0-9]{1,3})\b", text)
-    if code:
-        lines.append(("Exit code: " if en else "Rückgabecode: ") + code[1])
+    if exit_code is None:
+        code = re.search(r"\b(?:exit code: |fehlgeschlagen \(rc |rückgabecode )(-?[0-9]{1,3})\b", text)
+        if code:
+            exit_code = int(code[1])
+    if exit_code is not None:
+        lines.append(("Exit code: " if en else "Rückgabecode: ") + str(exit_code))
     incident = re.search(r"\bfehler-id:?\s+(bbm-[0-9a-f]{8})\b", text)
     if incident:
         lines.append(("Debug log ID: " if en else "Fehler-ID im Debug-Log: ") + incident[1].upper())

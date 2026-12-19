@@ -242,7 +242,7 @@ def test_system_health_notifications_can_be_disabled_independently(monkeypatch, 
 
 
 def _failed_email(monkeypatch, *, language="de", excerpts=True, action="backup",
-                  error="", preview="", file_log="", webhook=False):
+                  error="", preview="", file_log="", webhook=False, exit_code=None):
     """Exercise routing and MIME composition without an external mail server."""
     from app import notification_failures, run_logs
 
@@ -291,7 +291,7 @@ def _failed_email(monkeypatch, *, language="de", excerpts=True, action="backup",
             raise AssertionError("Unexpected file log read")
         monkeypatch.setattr(notification_failures, "read_run_log", unexpected_read)
     try:
-        results = notifications.notify_run_completion(run_id)
+        results = notifications.notify_run_completion(run_id, exit_code=exit_code)
         assert results[0]["channel"] == "email" and results[0]["status"] == "success"
         assert len(sent) == 1
         with SessionLocal() as db:
@@ -337,10 +337,16 @@ def test_failed_mail_uses_preview_when_exit_code_is_all_that_remains(monkeypatch
     assert "secret" not in body and "private" not in body
 
 
+def test_failed_mail_prefers_command_status_over_log_text(monkeypatch):
+    subject, body, _ = _failed_email(monkeypatch, error="Connection refused\nExit code: 2", exit_code=255)
+    assert "Verbindung abgelehnt" in subject
+    assert "Rückgabecode: 255" in body and body.count("Rückgabecode:") == 1
+
+
 def test_disabled_diagnostics_omit_reason_and_do_not_read_file_log(monkeypatch):
-    subject, body, _ = _failed_email(monkeypatch, excerpts=False, error="No space left on device, token=secret")
+    subject, body, _ = _failed_email(monkeypatch, excerpts=False, error="No space left on device, token=secret", exit_code=2)
     assert "Nightly" in subject and "Ausführung: #" in body
-    assert all(value not in subject + body for value in ("Speicherplatz", "secret", "No space", "Ursache"))
+    assert all(value not in subject + body for value in ("Speicherplatz", "secret", "No space", "Ursache", "Rückgabecode"))
 
 
 def test_failed_saved_ssh_action_never_includes_command_or_output(monkeypatch):

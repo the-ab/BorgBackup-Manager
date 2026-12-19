@@ -3312,7 +3312,7 @@ def test_source_statistics_are_persisted_from_live_scan_and_backup(monkeypatch):
         return code, output, error
 
     monkeypatch.setattr(service, 'execute', fake_execute)
-    monkeypatch.setattr(service, 'notify_run_completion', lambda _run_id: None)
+    monkeypatch.setattr(service, 'notify_run_completion', lambda _run_id, **_kwargs: None)
 
     monkeypatch.setattr(service, 'get_run_network_activity', lambda _run_id, max_age_seconds=None: {
         'interfaces': [], 'download_bytes': 4321, 'upload_bytes': 8765,

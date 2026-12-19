@@ -1371,7 +1371,8 @@ async def refresh_repository_statistics(repository_id: int) -> dict[str, int | N
 async def _execute_run_inner(
     run_id: int, command: Command, *, refresh_size_after: bool = True,
     terminal_db_hook: Callable[[Session, Run, str], None] | None = None,
-) -> None:
+) -> int | None:
+    """Return a failed command's actual exit code, never a synthetic exception code."""
     with SessionLocal() as db:
         run = db.get(Run, run_id)
         if not run:
@@ -1530,6 +1531,7 @@ async def _execute_run_inner(
     storage_abort_event: asyncio.Event | None = None
     storage_abort_state: dict[str, str] = {}
     external_storage_probe_active = False
+    failed_exit_code = None
     last_queue_message = ""
     try:
         while True:
@@ -1736,6 +1738,8 @@ async def _execute_run_inner(
                 pending_stdout.append(final_preview)
         await flush_output(force=True)
         status = "success" if code == 0 else "warning" if code == 1 else "failed"
+        if status == "failed":
+            failed_exit_code = code
     except NfsBackupUnavailable as exc:
         code, output, error, status = 75, "", str(exc), "failed"
         log_writer.append(error + "\n")
@@ -1932,6 +1936,7 @@ async def _execute_run_inner(
                 await refresh_repository_statistics(repository_id)
             except (OSError, LookupError, ValueError):
                 pass
+    return failed_exit_code
 
 
 async def execute_run(
@@ -1950,7 +1955,7 @@ async def execute_run(
     with _active_run_lock:
         _executing_run_ids.add(run_id)
     try:
-        await _execute_run_inner(
+        failed_exit_code = await _execute_run_inner(
             run_id, command, refresh_size_after=refresh_size_after, terminal_db_hook=terminal_db_hook,
         )
     finally:
@@ -1963,7 +1968,7 @@ async def execute_run(
                 _active_run_tasks.pop(run_id, None)
     # Release all repository/global queue slots before contacting external
     # notification services. Delivery failures never alter the Borg result.
-    await asyncio.to_thread(notify_run_completion, run_id)
+    await asyncio.to_thread(notify_run_completion, run_id, exit_code=failed_exit_code)
 
 
 async def reset_managed_repository_state(repository_id: int) -> dict[str, int | str]:

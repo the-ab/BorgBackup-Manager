@@ -428,7 +428,7 @@ def _warning_text(run: Run, language: str = "de") -> str:
     return "\n".join(values)
 
 
-def build_run_message(run_id: int, *, test: bool = False) -> NotificationMessage | None:
+def build_run_message(run_id: int, *, test: bool = False, exit_code: int | None = None) -> NotificationMessage | None:
     settings = load_notification_settings()
     language = settings["language"]
     labels = EVENT_LABELS_EN if language == "en" else EVENT_LABELS_DE
@@ -483,7 +483,7 @@ def build_run_message(run_id: int, *, test: bool = False) -> NotificationMessage
             if run.action == "restore":
                 label = "Restore failed" if language == "en" else "Wiederherstellung fehlgeschlagen"
             if settings["include_error_excerpt"]:
-                reason, explanation = failure_summary(run, language)
+                reason, explanation = failure_summary(run, language, exit_code=exit_code)
                 email_title = f"[{settings['instance_name']}] {label} – {reason}: {subject}"
                 email_lines = [*explanation, "", *email_lines]
             email_lines.extend(failure_times(run, language))
@@ -623,8 +623,8 @@ def dispatch_message(message: NotificationMessage, *, channel: str | None = None
     return results
 
 
-def notify_run_completion(run_id: int) -> list[dict]:
-    message = build_run_message(run_id)
+def notify_run_completion(run_id: int, *, exit_code: int | None = None) -> list[dict]:
+    message = build_run_message(run_id, exit_code=exit_code)
     return dispatch_message(message) if message else []
 
 
