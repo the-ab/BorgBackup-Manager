@@ -323,3 +323,145 @@ async def test_manual_backup_chain_runs_prune_then_compact_and_releases_reservat
     ]
     assert released == ["manual-token"]
     assert refreshed == [11]
+
+
+@pytest.fixture
+def scheduled_pair(monkeypatch, tmp_path):
+    """Two independent jobs on one device and repository, in an isolated database."""
+    from types import SimpleNamespace
+    from sqlalchemy import create_engine
+    from sqlalchemy.orm import sessionmaker
+
+    from app import service
+    from app.database import Base
+    from app.models import BackupSchedule, Host, Job, Repository
+
+    engine = create_engine(f"sqlite:///{tmp_path / 'schedule.db'}")
+    Base.metadata.create_all(engine)
+    sessions = sessionmaker(bind=engine, expire_on_commit=False)
+    monkeypatch.setattr(service, "SessionLocal", sessions)
+    monkeypatch.setattr(service, "load_settings", lambda: SimpleNamespace(
+        repository_size_after_run=False, compact_after_prune=True,
+    ))
+    with sessions.begin() as db:
+        db.add(Host(id=1, name="Device", address="127.0.0.1", username="backup"))
+        db.add(Repository(id=1, name="Repo", location="/repo", initialized=True))
+        db.flush()
+        db.add_all(Job(id=n, name=f"Job {n}", host_id=1, repository_id=1,
+                       prune_options_json='{"daily": 7}') for n in (1, 2))
+        db.add(BackupSchedule(id=1, name="Daily", expressions="0 1 * * *",
+                              target_mode="hosts", target_host_ids_json="[1]"))
+    try:
+        yield sessions
+    finally:
+        engine.dispose()
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("status,trigger", [("queued", "schedule"), ("running", "manual")])
+async def test_schedule_skips_only_busy_job_and_leaves_its_maintenance_alone(
+    scheduled_pair, monkeypatch, status, trigger,
+):
+    from app import service
+    from app.models import Run
+
+    with scheduled_pair.begin() as db:
+        db.add(Run(job_id=1, repository_id=1, action="backup", status=status, trigger_type=trigger))
+
+    queued = []
+    notified = []
+
+    async def queue(job_id, action, **kwargs):
+        queued.append((job_id, action))
+        return 100 + len(queued)
+
+    async def wait(run_id):
+        assert run_id > 100
+        return "success"
+
+    # A direct start must still be rejected.
+    with pytest.raises(ValueError, match="already queued or running"):
+        await service.queue_manual_backup(1)
+    monkeypatch.setattr(service, "queue_job_action", queue)
+    monkeypatch.setattr(service, "_wait_for_run", wait)
+    monkeypatch.setattr(service, "notify_run_completion", notified.append)
+    await service.scheduled_schedule(1)
+    assert queued == [(2, "backup"), (2, "prune"), (2, "compact")]
+    with scheduled_pair.begin() as db:
+        run = db.query(Run).one()
+        assert (run.status, run.trigger_type) == (status, trigger)
+        run.status = "success"
+    assert not notified
+    queued.clear()
+    await service.scheduled_schedule(1)
+    assert queued[:2] == [(1, "backup"), (2, "backup")]
+
+
+@pytest.mark.asyncio
+async def test_schedule_keeps_trigger_snapshot_if_another_job_finishes_while_queueing(scheduled_pair, monkeypatch):
+    from app import service
+    from app.models import Run
+
+    with scheduled_pair.begin() as db:
+        db.add(Run(job_id=2, repository_id=1, action="backup", status="running"))
+    queued = []
+
+    async def queue(job_id, action, **kwargs):
+        queued.append(job_id)
+        with scheduled_pair.begin() as db:
+            db.query(Run).one().status = "success"
+        return 100
+
+    async def wait(run_id):
+        return "failed"
+
+    monkeypatch.setattr(service, "queue_job_action", queue)
+    monkeypatch.setattr(service, "_wait_for_run", wait)
+    await service.scheduled_schedule(1)
+    assert queued == [1]
+
+
+@pytest.mark.asyncio
+async def test_start_during_mount_probe_creates_no_duplicate_or_failure(scheduled_pair, monkeypatch):
+    from app import service
+    from app.models import Repository, Run
+
+    with scheduled_pair.begin() as db:
+        db.get(Repository, 1).storage_path = "/repo"
+
+    def probe(repository, action):
+        # The competing manual run commits while the scheduler is awaiting I/O.
+        with scheduled_pair.begin() as db:
+            db.add(Run(job_id=1, action="backup", repository_id=1, status="queued", trigger_type="manual"))
+        return None, None
+
+    notified = []
+    monkeypatch.setattr(service, "_sample_job_storage", probe)
+    monkeypatch.setattr(service, "nfs_mount", lambda _path: None)
+    monkeypatch.setattr(service, "notify_run_completion", notified.append)
+    await service._scheduled_backup_group([1], "Daily", schedule_id=1)
+    with scheduled_pair() as db:
+        run = db.query(Run).one()
+        assert run.trigger_type == "manual" and run.status == "queued"
+    assert not notified
+
+
+@pytest.mark.asyncio
+async def test_real_schedule_admission_failure_still_notifies(scheduled_pair, monkeypatch):
+    from app import service
+    from app.models import Repository, Run
+
+    with scheduled_pair.begin() as db:
+        db.get(Repository, 1).storage_path = "/repo"
+
+    def unavailable(*_args):
+        raise ValueError("NFS-Repository nicht verfügbar")
+
+    notified = []
+    monkeypatch.setattr(service, "_sample_job_storage", unavailable)
+    monkeypatch.setattr(service, "notify_run_completion", notified.append)
+    await service._scheduled_backup_group([1], "Daily", schedule_id=1)
+    with scheduled_pair() as db:
+        run = db.query(Run).one()
+        assert (run.status, run.action, run.schedule_id_snapshot) == ("failed", "schedule", 1)
+        assert "NFS" in run.error and notified == [run.id]

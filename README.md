@@ -1,4 +1,4 @@
-# BorgBackup Manager 1.5.2
+# BorgBackup Manager 1.5.3
 
 Each release pairs an update ZIP with a prebuilt GHCR image from the same commit.
 
@@ -19,7 +19,7 @@ German documentation is available in [`README.de.md`](README.de.md). Installatio
 - Managed-repository service: integrated OpenSSH with restricted `borg serve`
 - Persistent application data: `/docker_data/borgbackup-manager/data` by default
 - Persistent managed repositories: `/docker_data/borgbackup-manager/repositories` by default
-- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.5.2`
+- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.5.3`
 - Local source build: `borgbackup-manager:latest`
 - Default timezone: `Europe/Berlin`
 - Container name: `borgbackup-manager`
@@ -42,7 +42,7 @@ BorgBackup-Manager/
 Only the ZIP filename contains the version, for example:
 
 ```text
-BorgBackup-Manager-1.5.2.zip
+BorgBackup-Manager-1.5.3.zip
 ```
 
 The documentation naming convention is:
@@ -296,7 +296,9 @@ Schedules are managed centrally and can target selected jobs, selected devices, 
 
 A backup job may belong to only one active schedule. Multiple execution times for the same job are configured inside that schedule.
 
-A schedule is executed in phases: all target backups are queued first, then all configured prune runs, and finally at most **one compact per affected repository** after that repository's prune phase has completed successfully. This avoids redundant compact runs when several scheduled jobs share one repository.
+If a job already has a queued or running execution, the schedule skips that job for this occurrence. The skip creates no extra run or failure email. Other jobs remain scheduled, even on the same device. The next occurrence checks the job again.
+
+A schedule is executed in phases: the remaining backups are queued first, then all configured prune runs, and finally at most **one compact per affected repository** after that repository's prune phase has completed successfully. This avoids redundant compact runs when several scheduled jobs share one repository.
 
 Manual backups can optionally enable **Prune after manual backup** and **Compact after successful manual prune** in the job retention settings. When enabled, the repository is reserved for the complete backup → prune → optional compact chain so later runs for that repository wait until post-processing is finished.
 
@@ -427,6 +429,8 @@ The notification center supports:
 
 Events can be selected independently for backup failures, warnings, successes, cancellations, schedule results, repository operations and other manager executions. **System status: outage and recovery** is enabled by default and connects the active channels to an APScheduler-independent health watchdog for the database, authentication/security store, scheduler and repository SSH. A fault is announced only after two matching degraded checks and a single recovery message follows after health is confirmed again. Structured Borg warning notifications include the concrete affected file or path for every stored warning cause, up to ten entries plus a count of additional causes. Delivery failures never change the Borg result. Notification dispatch starts only after execution slots have been released.
 
+For failed runs, the email subject identifies the detected cause. The message includes a suggested check, run number and available timing information. It can also include an exit code, incident ID or segment and offset. If BBM cannot identify the cause, it points to the run for review. Failure emails do not copy raw log lines. Turning off diagnostic excerpts hides the cause, suggested check and error details.
+
 Secrets are encrypted and are not returned to the browser. A bounded delivery log records channel, event, result and sanitized error details.
 
 ## Personal settings
@@ -456,7 +460,7 @@ Two separate deployment paths are provided.
 
 ```bash
 cd /opt
-unzip /path/BorgBackup-Manager-1.5.2.zip
+unzip /path/BorgBackup-Manager-1.5.3.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh recovery.sh restore-backup.sh
 bash install.sh
@@ -504,7 +508,7 @@ docker compose up -d
 
 `/data/exports` remains reserved for temporary TAR.GZ downloads; real mounts are kept separately below `/archive-mounts` and propagated to the host path.
 
-The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.5.2` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
+The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.5.3` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
 
 Default endpoints and paths:
 
@@ -514,23 +518,23 @@ Repository SSH:  SERVER:2222
 Data:            /docker_data/borgbackup-manager/data
 Repositories:    /docker_data/borgbackup-manager/repositories
 Local build:     borgbackup-manager:latest
-GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.5.2
+GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.5.3
 Container:       borgbackup-manager
 ```
 
 ## Update
 
-BorgBackup Manager v1.5.2 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
+BorgBackup Manager v1.5.3 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
 
 Before updating from v1.3.5, create and verify a fresh encrypted manager backup, verify the release ZIP and SHA-256 file, then run the normal updater. A separate database cleanup or manual table removal is not required for a normally running v1.3.5 installation:
 
 ```bash
 bash update.sh \
-  --file updates/BorgBackup-Manager-1.5.2.zip \
+  --file updates/BorgBackup-Manager-1.5.3.zip \
   --sha256 <SHA-256>
 ```
 
-An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.5.2 installation and restore a supported manager backup created by v1.3.5 or newer. v1.5.2 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
+An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.5.3 installation and restore a supported manager backup created by v1.3.5 or newer. v1.5.3 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
 
 ## Recovery
 

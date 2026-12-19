@@ -19,6 +19,7 @@ from sqlalchemy import delete, select
 from app.config import HEALTH_NOTIFICATION_STATE_PATH, NOTIFICATION_SETTINGS_PATH
 from app.database import SessionLocal
 from app.log_filter import extract_error_output
+from app.notification_failures import failure_summary, failure_times
 from app.models import Host, Job, NotificationDelivery, Repository, Run
 from app.vault import get_system_secret, set_system_secret
 from app.security_store import delete_secret
@@ -173,6 +174,7 @@ class NotificationMessage:
     title: str
     body: str
     run_id: int | None = None
+    email_variant: NotificationMessage | None = None
 
 
 _HEALTH_STATE_LOCK = threading.Lock()
@@ -426,7 +428,7 @@ def _warning_text(run: Run, language: str = "de") -> str:
     return "\n".join(values)
 
 
-def build_run_message(run_id: int, *, test: bool = False) -> NotificationMessage | None:
+def build_run_message(run_id: int, *, test: bool = False, exit_code: int | None = None) -> NotificationMessage | None:
     settings = load_notification_settings()
     language = settings["language"]
     labels = EVENT_LABELS_EN if language == "en" else EVENT_LABELS_DE
@@ -473,6 +475,19 @@ def build_run_message(run_id: int, *, test: bool = False) -> NotificationMessage
                 lines.append(f"Repository: {repository.name} (ID {repository.id})")
             if run.trigger_type == "schedule":
                 lines.append(f"Zeitplan: {run.schedule_name_snapshot or '-'}")
+        email_variant = None
+        if run.status == "failed" and settings["enabled"] and settings["smtp_enabled"]:
+            # Keep the existing payload for webhook and chat integrations.
+            email_lines = list(lines)
+            email_title = title
+            if run.action == "restore":
+                label = "Restore failed" if language == "en" else "Wiederherstellung fehlgeschlagen"
+            if settings["include_error_excerpt"]:
+                reason, explanation = failure_summary(run, language, exit_code=exit_code)
+                email_title = f"[{settings['instance_name']}] {label} – {reason}: {subject}"
+                email_lines = [*explanation, "", *email_lines]
+            email_lines.extend(failure_times(run, language))
+            email_variant = NotificationMessage(event_type, "error", email_title, "\n".join(email_lines), run.id)
         if run.finished_at:
             lines.append(("Finished: " if language == "en" else "Beendet: ") + run.finished_at.astimezone(timezone.utc).isoformat())
         warning = _warning_text(run, language)
@@ -482,7 +497,7 @@ def build_run_message(run_id: int, *, test: bool = False) -> NotificationMessage
             diagnostic = extract_error_output(run.error or "") or extract_error_output(run.log_output or "")
             if diagnostic:
                 lines.extend(["", "Diagnostic:" if language == "en" else "Diagnose:", diagnostic[-4000:]])
-        return NotificationMessage(event_type, _severity(run.status), title, "\n".join(lines), run.id)
+        return NotificationMessage(event_type, _severity(run.status), title, "\n".join(lines), run.id, email_variant)
 
 
 def _record_delivery(message: NotificationMessage, channel: str, status: str, detail: str) -> None:
@@ -589,8 +604,9 @@ def dispatch_message(message: NotificationMessage, *, channel: str | None = None
         sender = senders.get(name)
         if not sender:
             continue
+        delivery = message.email_variant if name == "email" and message.email_variant else message
         try:
-            sender(settings, message)
+            sender(settings, delivery)
             detail = "Benachrichtigung erfolgreich versendet"
             status = "success"
         except Exception as exc:  # delivery failures must never change a Borg run result
@@ -598,7 +614,7 @@ def dispatch_message(message: NotificationMessage, *, channel: str | None = None
             detail = _safe_error(exc)
             status = "failed"
         try:
-            _record_delivery(message, name, status, detail)
+            _record_delivery(delivery, name, status, detail)
         except Exception:
             # Health alerts must still be deliverable when the primary manager
             # database itself is the component that is unavailable.
@@ -607,8 +623,8 @@ def dispatch_message(message: NotificationMessage, *, channel: str | None = None
     return results
 
 
-def notify_run_completion(run_id: int) -> list[dict]:
-    message = build_run_message(run_id)
+def notify_run_completion(run_id: int, *, exit_code: int | None = None) -> list[dict]:
+    message = build_run_message(run_id, exit_code=exit_code)
     return dispatch_message(message) if message else []
 
 

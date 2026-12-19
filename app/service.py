@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shlex
@@ -1370,7 +1371,8 @@ async def refresh_repository_statistics(repository_id: int) -> dict[str, int | N
 async def _execute_run_inner(
     run_id: int, command: Command, *, refresh_size_after: bool = True,
     terminal_db_hook: Callable[[Session, Run, str], None] | None = None,
-) -> None:
+) -> int | None:
+    """Return a failed command's actual exit code, never a synthetic exception code."""
     with SessionLocal() as db:
         run = db.get(Run, run_id)
         if not run:
@@ -1529,6 +1531,7 @@ async def _execute_run_inner(
     storage_abort_event: asyncio.Event | None = None
     storage_abort_state: dict[str, str] = {}
     external_storage_probe_active = False
+    failed_exit_code = None
     last_queue_message = ""
     try:
         while True:
@@ -1735,6 +1738,8 @@ async def _execute_run_inner(
                 pending_stdout.append(final_preview)
         await flush_output(force=True)
         status = "success" if code == 0 else "warning" if code == 1 else "failed"
+        if status == "failed":
+            failed_exit_code = code
     except NfsBackupUnavailable as exc:
         code, output, error, status = 75, "", str(exc), "failed"
         log_writer.append(error + "\n")
@@ -1931,6 +1936,7 @@ async def _execute_run_inner(
                 await refresh_repository_statistics(repository_id)
             except (OSError, LookupError, ValueError):
                 pass
+    return failed_exit_code
 
 
 async def execute_run(
@@ -1949,7 +1955,7 @@ async def execute_run(
     with _active_run_lock:
         _executing_run_ids.add(run_id)
     try:
-        await _execute_run_inner(
+        failed_exit_code = await _execute_run_inner(
             run_id, command, refresh_size_after=refresh_size_after, terminal_db_hook=terminal_db_hook,
         )
     finally:
@@ -1962,7 +1968,7 @@ async def execute_run(
                 _active_run_tasks.pop(run_id, None)
     # Release all repository/global queue slots before contacting external
     # notification services. Delivery failures never alter the Borg result.
-    await asyncio.to_thread(notify_run_completion, run_id)
+    await asyncio.to_thread(notify_run_completion, run_id, exit_code=failed_exit_code)
 
 
 async def reset_managed_repository_state(repository_id: int) -> dict[str, int | str]:
@@ -2554,6 +2560,10 @@ def _sample_job_storage(repository: Repository, action: str) -> tuple[Mount | No
         raise ValueError(f"Repository-Speicherplatz konnte nicht geprüft werden: {exc}") from exc
 
 
+class JobAlreadyActive(ValueError):
+    """The same job already owns a run. Manual callers still get a conflict."""
+
+
 async def queue_job_action(
     job_id: int,
     action: str,
@@ -2617,7 +2627,7 @@ async def queue_job_action(
         if db.scalar(
             select(Run).where(Run.job_id == job_id, Run.status.in_(["queued", "running"])).limit(1)
         ):
-            raise ValueError("A run for this job is already queued or running")
+            raise JobAlreadyActive("A run for this job is already queued or running")
         restore_target = None
         if action == "restore" and restore:
             target_host_id = restore.get("target_host_id")
@@ -2953,15 +2963,31 @@ async def _scheduled_backup_group(
     if schedule_parallel_limit:
         queue_kwargs["schedule_parallel_limit"] = schedule_parallel_limit
 
+    # Take a snapshot before the first potentially slow mount probe. A job
+    # busy at trigger time must not be re-run if it finishes during the batch.
+    with SessionLocal() as db:
+        busy_at_trigger = set(db.scalars(
+            select(Run.job_id).where(Run.job_id.is_not(None), Run.status.in_(("queued", "running")))
+        ))
+
     backup_runs: dict[int, int] = {}
     repository_by_job: dict[int, int] = {}
     for job_id in job_ids:
         try:
+            if job_id in busy_at_trigger:
+                raise JobAlreadyActive
             with SessionLocal() as db:
                 job = db.get(Job, job_id)
                 if job:
                     repository_by_job[job_id] = int(job.repository_id)
             backup_runs[job_id] = await queue_job_action(job_id, "backup", **queue_kwargs)
+        except JobAlreadyActive:
+            # Also covers a competing start while waiting for the storage
+            # probe. Never adopt another run for this schedule's maintenance.
+            logging.getLogger(__name__).info(
+                "Schedule %s skipped job %s because it is already queued or running", schedule_id, job_id,
+            )
+            continue
         except Exception as exc:
             failed_run_id = _record_schedule_error(
                 job_id,

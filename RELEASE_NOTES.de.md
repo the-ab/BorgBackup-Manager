@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.5.3 — Fehlermails und überlappende Zeitpläne
+
+- Fehlermails nennen bei aktivierter Diagnose die erkannte Ursache im Betreff und geben einen konkreten Prüfhinweis. Bei unbekannter Ursache verweist BBM auf die Ausführung.
+- Zeitpläne überspringen bereits wartende oder laufende Jobs für den jeweiligen Termin. Andere Jobs laufen weiter. Der übersprungene Job erzeugt keinen zusätzlichen Fehler.
+
 ## v1.5.2 — Wiederherstellung, Repositories und Bedienung
 
 - Verwaltete Repositories unterstützen eine eigene Manager-Adresse für Backups. Der SSH-Endpunkt für den Restore bleibt separat einstellbar.
