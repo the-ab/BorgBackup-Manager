@@ -266,6 +266,21 @@ def test_browser_origin_rejects_whitespace_in_host_header():
     assert request_security.browser_origin(request) == ""
 
 
+def _simulate_root_owner(monkeypatch, prepared_path: Path):
+    # The test runner may itself be UID 1000. Model the entrypoint's UID 0
+    # independently of the real owner of pytest's temporary directories.
+    original_stat = Path.stat
+
+    def root_owned_stat(path, *args, **kwargs):
+        info = original_stat(path, *args, **kwargs)
+        if path == prepared_path:
+            values = list(info)
+            values[4] = 0  # st_uid: simulate the root-owned entrypoint output.
+            return os.stat_result(values)
+        return info
+    monkeypatch.setattr(Path, "stat", root_owned_stat)
+
+
 def test_unprivileged_runtime_bootstrap_preserves_root_owned_host_key(monkeypatch, tmp_path: Path):
     runtime_root = tmp_path / "bbm-secrets"
     private_key = runtime_root / "repository-ssh" / "ssh_host_ed25519_key"
@@ -273,15 +288,7 @@ def test_unprivileged_runtime_bootstrap_preserves_root_owned_host_key(monkeypatc
     private_key.write_text("root-prepared-private-key\n", encoding="utf-8")
     os.chmod(private_key, 0o600)
 
-    original_stat = Path.stat
-    def root_owned_stat(path, *args, **kwargs):
-        info = original_stat(path, *args, **kwargs)
-        if path == private_key:
-            values = list(info)
-            values[4] = 0  # st_uid: simulate the root-owned entrypoint output.
-            return os.stat_result(values)
-        return info
-    monkeypatch.setattr(Path, "stat", root_owned_stat)
+    _simulate_root_owner(monkeypatch, private_key)
 
     original_read_text = Path.read_text
 
@@ -308,6 +315,7 @@ def test_unprivileged_runtime_bootstrap_does_not_chmod_root_directory(monkeypatc
     runtime_root = tmp_path / "bbm-secrets"
     runtime_root.mkdir()
     os.chmod(runtime_root, 0o750)
+    _simulate_root_owner(monkeypatch, runtime_root)
     chmod_calls: list[tuple[Path, int]] = []
 
     monkeypatch.setattr(security_bootstrap.os, "geteuid", lambda: 1000)
