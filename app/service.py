@@ -31,7 +31,6 @@ from app.borg_progress import (
 from app.backup_stats import parse_backup_statistics, parse_source_scan_statistics
 from app.borg_warnings import BorgWarningCollector, unresolved_warning_summary
 from app.config import (
-    COMMAND_TIMEOUT,
     REPOSITORY_AUTHORIZED_KEYS_PATH,
     RESTORE_AUTHORIZED_KEYS_PATH,
     REPOSITORY_HOST_KEY_PUBLIC_PATH,
@@ -185,6 +184,9 @@ class _BackupSqlitePreviewFilter:
         return final.decode("utf-8", errors="replace")
 
 _key_file_lock = Lock()
+# Short-lived access for the additional restore device. The active run
+# renews it, so a later extract batch can reconnect even after several days.
+_RESTORE_KEY_TTL = timedelta(minutes=15)
 _restore_key_lock = Lock()
 _restore_keys: dict[int, str] = {}
 _active_restore_targets: dict[int, int] = {}
@@ -490,19 +492,44 @@ def _restore_key_lease(run_id: int, path: Path | None, key: str | None):
         yield
         return
     key = _normalize_public_key(key, f"bbm-restore-{run_id}")
-    expiry = (datetime.now(timezone.utc) + timedelta(seconds=COMMAND_TIMEOUT + 120)).strftime("%Y%m%d%H%M%SZ")
     forced_command = shlex.join(["/usr/local/bin/bbm-borg-serve", "--repository", str(path), "--append-only"])
     forced_command = forced_command.replace("\\", "\\\\").replace('"', '\\"')
+    loop = asyncio.get_running_loop()
+    renewal: asyncio.TimerHandle | None = None
+
+    def entry() -> str:
+        expiry = (datetime.now(timezone.utc) + _RESTORE_KEY_TTL).strftime("%Y%m%d%H%M%SZ")
+        return f'restrict,expiry-time="{expiry}",command="{forced_command}" {key}'
+
+    def renew() -> None:
+        nonlocal renewal
+        with _restore_key_lock:
+            if run_id not in _restore_keys:
+                return
+            previous = _restore_keys[run_id]
+            _restore_keys[run_id] = entry()
+            try:
+                _write_restore_keys()
+            except OSError:
+                # The old on-disk lease remains bounded. Retry before expiry.
+                _restore_keys[run_id] = previous
+                logging.getLogger(__name__).warning("Could not renew temporary restore access for run %s", run_id)
+        renewal = loop.call_later(interval, renew)
+
+    interval = _RESTORE_KEY_TTL.total_seconds() / 3
     with _restore_key_lock:
-        _restore_keys[run_id] = f'restrict,expiry-time="{expiry}",command="{forced_command}" {key}'
+        _restore_keys[run_id] = entry()
         try:
             _write_restore_keys()
         except OSError:
             _restore_keys.pop(run_id, None)
             raise
     try:
+        renewal = loop.call_later(interval, renew)
         yield
     finally:
+        if renewal is not None:
+            renewal.cancel()
         with _restore_key_lock:
             _restore_keys.pop(run_id, None)
             _write_restore_keys()

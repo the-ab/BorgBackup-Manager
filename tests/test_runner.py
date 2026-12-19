@@ -1159,3 +1159,103 @@ def test_legacy_backup_inherits_stall_monitor_but_no_wall_clock_limit(job):
     assert command.backup_policy.max_minutes == 420
     assert "BBMIO" not in command.argv[-1]
     assert repository_command(job, "version").backup_policy is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode", ["empty", "dry", "skip", "overwrite", "original", "export"])
+async def test_extract_outlives_command_timeout(job, tmp_path, monkeypatch, mode):
+    """The same deadline used by helpers must never interrupt an extraction."""
+    monkeypatch.setattr("app.runner.COMMAND_TIMEOUT", 0.05)
+    archive = "bbm-job-42-host-2026"
+    paths = ["home/user/file"]
+    if mode == "export":
+        command = archive_export_command(job, archive, paths, str(EXPORT_DIR.resolve() / ".work-test"))
+    else:
+        command = restore_command(
+            job, archive, paths, str(tmp_path / "restore"), mode == "dry",
+            restore_mode="original" if mode == "original" else "target",
+            skip_existing=mode == "skip", overwrite_existing=mode in {"overwrite", "original"},
+        )
+    # Keep the actual builder's execution policy, replace only the remote I/O.
+    command.argv = ["sleep", "0.15"]
+    command.stdin_data = None
+    command.temp_files = None
+    command.stdin_controlled_cancel = False
+    event = None if mode == "export" else asyncio.Event()
+    code, _, error = await execute(command, abort_event=event)
+    assert code == 0, error
+
+
+@pytest.mark.asyncio
+async def test_extract_cancellation_and_helper_deadlines(job, tmp_path, monkeypatch):
+    monkeypatch.setattr("app.runner.COMMAND_TIMEOUT", 0.05)
+    # A name or an argument containing "extract" cannot opt a command out.
+    helper = Command(["sleep", "0.15"], "borg extract")
+    assert (await execute(helper))[0] == 124
+    command = restore_command(job, "bbm-job-42-host-2026", [], str(tmp_path / "dest"), False)
+    command.argv = ["sleep", "5"]
+    command.stdin_data = None
+    command.temp_files = None
+    command.stdin_controlled_cancel = False
+    abort = asyncio.Event()
+    abort.set()
+    code, _, error = await execute(command, abort_event=abort, abort_reason=lambda: "storage unavailable")
+    assert (code, error) == (75, "storage unavailable")
+    task = asyncio.create_task(execute(command))
+    await asyncio.sleep(0.15)
+    task.cancel()
+    with pytest.raises(CommandCancelled):
+        await task
+
+
+@pytest.mark.asyncio
+async def test_restore_access_renews_until_exit_and_survives_write_error(tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from app import service
+
+    now = datetime(2026, 12, 19, tzinfo=timezone.utc)
+    clock = SimpleNamespace(now=lambda tz: now)
+    pending = []
+    real_loop = asyncio.get_running_loop()
+
+    def schedule(delay, callback):
+        handle = asyncio.TimerHandle(real_loop.time() + delay, callback, (), real_loop)
+        pending.append((delay, callback, handle))
+        return handle
+
+    keys = tmp_path / "run" / "authorized_keys"
+    monkeypatch.setattr(service, "RESTORE_AUTHORIZED_KEYS_PATH", keys)
+    monkeypatch.setattr(service, "_restore_keys", {})
+    monkeypatch.setattr(service, "datetime", clock)
+    monkeypatch.setattr(service, "asyncio", SimpleNamespace(get_running_loop=lambda: SimpleNamespace(call_later=schedule)))
+    write = service._write_restore_keys
+
+    def fail_write():
+        raise OSError("transient test failure")
+
+    with pytest.raises(RuntimeError, match="cancel"):
+        with service._restore_key_lease(94, tmp_path / "repo", "ssh-ed25519 AAAA"):
+            first = keys.read_text()
+            assert 'restrict,expiry-time="20261219001500Z"' in first
+            assert "--append-only" in first
+            monkeypatch.setattr(service, "_write_restore_keys", fail_write)
+            delay, callback, _ = pending.pop()
+            now += timedelta(seconds=delay)
+            callback()
+            assert keys.read_text() == first
+            monkeypatch.setattr(service, "_write_restore_keys", write)
+            for _ in range(300):
+                delay, callback, _ = pending.pop()
+                assert 0 < delay < service._RESTORE_KEY_TTL.total_seconds()
+                now += timedelta(seconds=delay)
+                callback()
+            assert now.day >= 20
+            expires = (now + service._RESTORE_KEY_TTL).strftime("%Y%m%d%H%M%SZ")
+            assert f'expiry-time="{expires}"' in keys.read_text()
+            assert keys.stat().st_mode & 0o777 == 0o600
+            raise RuntimeError("cancel")
+    assert not keys.read_text() and not service._restore_keys
+    assert pending[-1][2].cancelled()
+    pending.pop()[1]()
+    assert not pending and not keys.read_text()

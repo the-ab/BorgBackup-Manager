@@ -1,5 +1,11 @@
 # Release Notes
 
+## v1.5.4 — Restores beyond 24 hours
+
+- The helper command timeout no longer interrupts long restores, dry runs or extraction for exports. Existing Compose settings can stay in place.
+- Backups still have no default time limit. Explicit per-job backup limits and stall monitoring remain in effect.
+- BBM renews temporary SSH access for additional restore devices during the run and removes it when the restore ends.
+
 ## v1.5.3 — Failure emails and overlapping schedules
 
 - With diagnostics enabled, failure emails identify the detected cause in the subject and suggest a check. If the cause is unknown, BBM points to the run for review.
