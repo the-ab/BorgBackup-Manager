@@ -349,7 +349,9 @@ Standardfrist für Hilfsbefehle und Archivpflege in Sekunden
 BBM_COMMAND_TIMEOUT=86400
 ```
 
-Der Wert muss positiv sein. BBM begrenzt die Gesamtdauer von `borg create` und `borg extract` auch bei `BBM_COMMAND_TIMEOUT=86400` nicht. Für Backups kannst du im Job eine maximale Gesamtlaufzeit setzen. Die Voreinstellung 0 bedeutet unbegrenzt. Wiederherstellungen, Probeläufe und das Entpacken für einen Export haben keine feste Laufzeitgrenze. Das gilt auch für die Vorbereitung innerhalb der Wiederherstellung. BBM warnt nach 30 Minuten ohne Fortschritt und bricht frühestens nach 60 Minuten bei bestätigtem Stillstand ab.
+Der Wert muss positiv sein. BBM begrenzt die Gesamtdauer von `borg create` und `borg extract` auch bei `BBM_COMMAND_TIMEOUT=86400` nicht. Für Backups kannst du im Job eine maximale Gesamtlaufzeit setzen. Die Voreinstellung 0 bedeutet unbegrenzt. Wiederherstellungen, Probeläufe und das Entpacken für einen Export haben keine feste Laufzeitgrenze. Das gilt auch für die Vorbereitung innerhalb der Wiederherstellung.
+
+Die Stillstandsüberwachung gilt nur für Backups. Standardmäßig warnt BBM nach 30 Minuten ohne Fortschritt und bricht frühestens nach 60 Minuten bei bestätigtem Stillstand ab. Einen hängenden Restore kannst du manuell stoppen.
 
 ## Standardwerte für neue WebUI-Einstellungen
 

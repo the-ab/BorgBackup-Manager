@@ -349,7 +349,9 @@ Default timeout for helper commands and archive maintenance in seconds
 BBM_COMMAND_TIMEOUT=86400
 ```
 
-This value must be positive. BBM imposes no total runtime limit on `borg create` or `borg extract` even with `BBM_COMMAND_TIMEOUT=86400`. You can set a maximum backup duration per job. The default of 0 means unlimited. Restores, dry runs and extraction for exports have no fixed deadline. This also covers preparation within the restore command. BBM warns after 30 minutes without progress and stops only after at least 60 minutes of confirmed inactivity.
+This value must be positive. BBM imposes no total runtime limit on `borg create` or `borg extract` even with `BBM_COMMAND_TIMEOUT=86400`. You can set a maximum backup duration per job. The default of 0 means unlimited. Restores, dry runs and extraction for exports have no fixed deadline. This also covers preparation within the restore command.
+
+Stall monitoring applies only to backups. By default, BBM warns after 30 minutes without progress and stops only after at least 60 minutes of confirmed inactivity. You can stop a stalled restore manually.
 
 ## Initial Web UI settings
 
