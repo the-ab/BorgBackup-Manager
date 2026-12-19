@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import json
+import logging
 import os
 import re
 import shlex
@@ -2554,6 +2555,10 @@ def _sample_job_storage(repository: Repository, action: str) -> tuple[Mount | No
         raise ValueError(f"Repository-Speicherplatz konnte nicht geprüft werden: {exc}") from exc
 
 
+class JobAlreadyActive(ValueError):
+    """The same job already owns a run. Manual callers still get a conflict."""
+
+
 async def queue_job_action(
     job_id: int,
     action: str,
@@ -2617,7 +2622,7 @@ async def queue_job_action(
         if db.scalar(
             select(Run).where(Run.job_id == job_id, Run.status.in_(["queued", "running"])).limit(1)
         ):
-            raise ValueError("A run for this job is already queued or running")
+            raise JobAlreadyActive("A run for this job is already queued or running")
         restore_target = None
         if action == "restore" and restore:
             target_host_id = restore.get("target_host_id")
@@ -2953,15 +2958,31 @@ async def _scheduled_backup_group(
     if schedule_parallel_limit:
         queue_kwargs["schedule_parallel_limit"] = schedule_parallel_limit
 
+    # Take a snapshot before the first potentially slow mount probe. A job
+    # busy at trigger time must not be re-run if it finishes during the batch.
+    with SessionLocal() as db:
+        busy_at_trigger = set(db.scalars(
+            select(Run.job_id).where(Run.job_id.is_not(None), Run.status.in_(("queued", "running")))
+        ))
+
     backup_runs: dict[int, int] = {}
     repository_by_job: dict[int, int] = {}
     for job_id in job_ids:
         try:
+            if job_id in busy_at_trigger:
+                raise JobAlreadyActive
             with SessionLocal() as db:
                 job = db.get(Job, job_id)
                 if job:
                     repository_by_job[job_id] = int(job.repository_id)
             backup_runs[job_id] = await queue_job_action(job_id, "backup", **queue_kwargs)
+        except JobAlreadyActive:
+            # Also covers a competing start while waiting for the storage
+            # probe. Never adopt another run for this schedule's maintenance.
+            logging.getLogger(__name__).info(
+                "Schedule %s skipped job %s because it is already queued or running", schedule_id, job_id,
+            )
+            continue
         except Exception as exc:
             failed_run_id = _record_schedule_error(
                 job_id,
