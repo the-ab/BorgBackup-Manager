@@ -239,3 +239,150 @@ def test_system_health_notifications_can_be_disabled_independently(monkeypatch, 
     }
     assert notifications.notify_system_health_observation(degraded, confirmations=1) == []
     assert called == []
+
+
+def _failed_email(monkeypatch, *, language="de", excerpts=True, action="backup",
+                  error="", preview="", file_log="", webhook=False):
+    """Exercise routing and MIME composition without an external mail server."""
+    from app import notification_failures, run_logs
+
+    Base.metadata.create_all(engine)
+    settings = notifications.default_notification_settings()
+    settings.update(
+        enabled=True, language=language, include_error_excerpt=excerpts,
+        smtp_enabled=True, smtp_security="none", smtp_host="smtp.example.test",
+        email_from="bbm@example.test", email_recipients=["admin@example.test"],
+        webhook_enabled=webhook,
+    )
+    monkeypatch.setattr(notifications, "load_notification_settings", lambda: settings)
+    sent, hooks = [], []
+
+    class Mailbox:
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            pass
+
+        def ehlo(self):
+            pass
+
+        def send_message(self, message):
+            sent.append(message)
+
+    monkeypatch.setattr(notifications.smtplib, "SMTP", lambda *_args, **_kwargs: Mailbox())
+    monkeypatch.setattr(notifications, "get_system_secret", lambda _key: None)
+    monkeypatch.setattr(notifications, "_send_webhook", lambda _settings, message: hooks.append(message))
+    with SessionLocal() as db:
+        run = Run(
+            job_name_snapshot="Nightly", action=action, status="failed", error=error,
+            trigger_type="schedule", schedule_name_snapshot="Night", log_output=preview,
+            started_at=datetime(2026, 1, 1, 1, tzinfo=timezone.utc),
+            finished_at=datetime(2026, 1, 2, 2, 3, 5, tzinfo=timezone.utc),
+            command_preview="private command", output="private stdout",
+        )
+        db.add(run)
+        db.commit()
+        run_id = run.id
+    if file_log:
+        run_logs.append_run_log(run_id, file_log, max_bytes=0)
+    else:
+        def unexpected_read(*_args, **_kwargs):
+            raise AssertionError("Unexpected file log read")
+        monkeypatch.setattr(notification_failures, "read_run_log", unexpected_read)
+    try:
+        results = notifications.notify_run_completion(run_id)
+        assert results[0]["channel"] == "email" and results[0]["status"] == "success"
+        assert len(sent) == 1
+        with SessionLocal() as db:
+            delivery = db.scalar(select(NotificationDelivery).where(
+                NotificationDelivery.run_id == run_id, NotificationDelivery.channel == "email",
+            ))
+            assert delivery.title == str(sent[0]["Subject"])
+            assert db.get(Run, run_id).status == "failed"
+        return str(sent[0]["Subject"]), sent[0].get_content(), hooks
+    finally:
+        if file_log:
+            run_logs.delete_run_log(run_id)
+
+
+def test_failed_mail_identifies_integrity_error_hidden_behind_incident_id(monkeypatch):
+    subject, body, hooks = _failed_email(
+        monkeypatch, action="restore", webhook=True,
+        error="Unerwarteter interner Fehler. Fehler-ID: BBM-1234ABCD",
+        file_log="A /path/no space left on device\n" + "A /tmp/file\n" * 8000
+        + "Traceback (most recent call last):\n"
+        + '  File "private.py", line 9\n'
+        + "borg.helpers.errors.IntegrityError: Data integrity error: "
+          "Segment entry checksum mismatch [segment 52, offset 9987]\n"
+        + "sys.argv: ['token=secret']\nSSH_ORIGINAL_COMMAND: private command\n",
+    )
+    assert "Wiederherstellung fehlgeschlagen" in subject and "Integritätsfehler" in subject
+    assert "Nightly" in subject
+    assert body.startswith("Ursache: Borg meldet einen Integritätsfehler")
+    assert "Segment 52, Offset 9987" in body and "BBM-1234ABCD" in body
+    assert "Nächste Prüfung" in body and "Dauer: 25:03:05" in body and "Zeitplan: Night" in body
+    assert all(value not in body + subject for value in ("private", "secret", "Traceback", "sys.argv", "SSH_ORIGINAL"))
+    assert len(hooks) == 1 and "Segment 52" not in hooks[0].body
+    assert "Integritätsfehler" not in hooks[0].title
+
+
+def test_failed_mail_uses_preview_when_exit_code_is_all_that_remains(monkeypatch):
+    subject, body, _ = _failed_email(
+        monkeypatch, language="en", error="Exit code: 255",
+        preview='{"type":"log_message","levelname":"ERROR","message":"ssh: Connection refused token=secret"}',
+    )
+    assert "Connection refused" in subject and "Exit code: 255" in body
+    assert "Next check:" in body and "Duration: 25:03:05" in body
+    assert "secret" not in body and "private" not in body
+
+
+def test_disabled_diagnostics_omit_reason_and_do_not_read_file_log(monkeypatch):
+    subject, body, _ = _failed_email(monkeypatch, excerpts=False, error="No space left on device, token=secret")
+    assert "Nightly" in subject and "Ausführung: #" in body
+    assert all(value not in subject + body for value in ("Speicherplatz", "secret", "No space", "Ursache"))
+
+
+def test_failed_saved_ssh_action_never_includes_command_or_output(monkeypatch):
+    subject, body, _ = _failed_email(monkeypatch, action="ssh-command", error="permission denied secret-token",
+                                      preview="connection refused and private data")
+    assert "Ursache nicht eindeutig" in body
+    assert all(value not in subject + body for value in ("private", "secret", "verweigert", "abgelehnt"))
+
+
+def test_failure_mail_does_not_infer_a_cause_from_progress_or_file_names(monkeypatch):
+    subject, body, _ = _failed_email(
+        monkeypatch, error="Exit code: 2", file_log=(
+            'A /tmp/Connection refused\nHINWEIS: Permission denied\n'
+            '{"type":"file_status","path":"no space left on device"}\n'
+            '{"type":"log_message","levelname":"WARNING","message":"Input/output error"}\n'
+            "unknown exception password=secret\n"
+        ),
+    )
+    assert "Ursache nicht eindeutig" in subject and "Rückgabecode: 2" in body
+    assert "Ausführungen" in body and "secret" not in body
+
+
+def test_failure_summary_recognizes_borg_and_manager_failures():
+    from app.notification_failures import failure_summary
+
+    for raw, de, en in [
+        ("Stillstand bestätigt. Seit 240 Minuten kein Backup-Fortschritt.", "Stillstand", "stalled"),
+        ("Maximale Backup-Laufzeit von 90 Min. erreicht.", "Laufzeitlimit", "time limit"),
+        ("NFS-Repository vor Backup nicht verfügbar: timeout", "Mount", "mount"),
+        ("SPEICHERPLATZ-SPERRE: 95%", "Speicherplatzschutz", "Storage guard"),
+        ("Failed to create/acquire the lock", "Sperre", "lock"),
+        ("Permission denied (publickey).", "Anmeldung", "Authentication"),
+        ("PermissionError: [Errno 13] Permission denied: '/private'", "Zugriff", "Permission"),
+        ("ssh: Host key verification failed.", "Hostschlüssel", "SSH host key"),
+        ("Connection timed out", "Zeitüberschreitung", "timed out"),
+        ("[Errno 5] Input/output error", "Ein-/Ausgabe", "I/O"),
+        ("No space left on device\nConnection closed by remote host", "Speicherplatz", "No space"),
+        ("Repository ist deaktiviert", "deaktiviert", "disabled"),
+        ("FEHLER: Alternatives Restore-Ziel ist nicht leer: /private", "Daten", "not empty"),
+    ]:
+        for language, expected in (("de", de), ("en", en)):
+            reason, lines = failure_summary(Run(id=3, action="backup", error=raw), language)
+            assert expected in reason and "private" not in "".join(lines)
+            if "240" in raw or "90" in raw:
+                assert ("240 min" if "240" in raw else "90 min") in " ".join(lines)
