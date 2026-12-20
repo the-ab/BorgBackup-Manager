@@ -92,7 +92,7 @@ from app.database import SessionLocal, engine, initialize_manager_database
 from app.database_maintenance import cleanup_manager_database, database_cleanup_preview
 from app.external_repository import (
     external_filesystem_parallel_identity, fingerprint_known_hosts, generate_ed25519_keypair, normalize_known_hosts,
-    public_key_from_private, repository_location_uses_ssh, scan_repository_host_key,
+    public_key_from_private, repository_location_uses_ssh, repository_public_key, scan_repository_host_key,
     storage_probe_target_from_location,
 )
 from app.repository_diagnostics import compact_repository_diagnostic, manager_location_change, probe_diagnosis, relocated_from
@@ -372,7 +372,7 @@ def repo_out(
         has_passphrase=has("passphrase"),
         has_keyfile=has("keyfile"),
         has_external_ssh_key=has("external_ssh_private_key"),
-        external_ssh_public_key=row.external_ssh_public_key,
+        external_ssh_public_key=repository_public_key(row.external_ssh_public_key, row.id),
         has_external_known_hosts=has("external_known_hosts"),
         external_host_fingerprint=row.external_host_fingerprint,
         validation_error=row.validation_error,
@@ -488,12 +488,14 @@ async def prepare_external_repository_credentials(data, existing: Repository | N
 
     private_key = data.external_ssh_private_key.get_secret_value() if data.external_ssh_private_key else None
     if data.generate_external_ssh_key:
-        private_key, public_key = generate_ed25519_keypair(f"bbm-repository-{existing.id if existing else 'new'}")
+        private_key, public_key = generate_ed25519_keypair("bbm-repository")
     elif private_key:
-        public_key = public_key_from_private(private_key, f"bbm-repository-{existing.id if existing else 'new'}")
+        public_key = public_key_from_private(private_key, "bbm-repository")
     elif existing:
         private_key = get_repository_secret(existing, "external_ssh_private_key")
-        public_key = existing.external_ssh_public_key or (public_key_from_private(private_key) if private_key else None)
+        public_key = existing.external_ssh_public_key or (
+            public_key_from_private(private_key, "bbm-repository") if private_key else None
+        )
     else:
         private_key = public_key = None
     if not private_key or not public_key:
@@ -2774,7 +2776,6 @@ async def create_repository(data: RepositoryIn):
             passphrase_env=None,
             encryption_mode=data.encryption_mode,
             storage_path=storage_path,
-            external_ssh_public_key=external_credentials.get("external_ssh_public_key"),
             external_host_fingerprint=external_credentials.get("external_host_fingerprint"),
             initialized=False,
             validation_error=None,
@@ -2785,6 +2786,10 @@ async def create_repository(data: RepositoryIn):
         )
         db.add(row)
         try:
+            if public_key := external_credentials.get("external_ssh_public_key"):
+                # The database assigns the ID. Keep the final label in the same transaction.
+                db.flush()
+                row.external_ssh_public_key = repository_public_key(public_key, row.id)
             db.commit()
         except IntegrityError as exc:
             raise HTTPException(409, "Repository name already exists") from exc
@@ -2857,7 +2862,8 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         if row.initialized and row.encryption_mode != data.encryption_mode:
             raise HTTPException(400, "Repository encryption cannot be changed after initialization")
         previous_location = row.location
-        previous_external_public_key = row.external_ssh_public_key
+        # A legacy comment alone must not invalidate an already verified connection.
+        previous_external_public_key = repository_public_key(row.external_ssh_public_key, row.id)
         previous_external_fingerprint = row.external_host_fingerprint
         external_credentials: dict[str, str | None] = {}
         if not data.managed:
@@ -2907,7 +2913,7 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         environment.update(endpoints)
         if not data.managed:
             next_location = data.location or row.location
-            next_public_key = external_credentials.get("external_ssh_public_key")
+            next_public_key = repository_public_key(external_credentials.get("external_ssh_public_key"), row.id)
             next_fingerprint = external_credentials.get("external_host_fingerprint")
             connection_changed = bool(
                 converting or next_location != previous_location
