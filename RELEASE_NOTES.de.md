@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.5.6 — Repository-ID im SSH-Schlüsselkommentar
+
+- Beim Anzeigen und Kopieren des öffentlichen Manager-Schlüssels ersetzt die Repository-ID den Platzhalter in `bbm-repository-new`. Das gilt auch für bestehende und von „Verwaltet“ auf „Extern“ umgestellte Repositories.
+- Schlüssel und Fingerabdruck bleiben gleich. Auf dem SSH-Server ist keine Änderung nötig.
+
 ## v1.5.5 — Mehrere SSH-Adressen für externe Repositories
 
 - Zusätzliche Adressen desselben SSH-Servers einmal am Repository hinterlegen. Die passende Adresse am Gerät oder im Backup-Job auswählen. Alle Jobs desselben Geräts mit diesem Repository teilen die Auswahl.

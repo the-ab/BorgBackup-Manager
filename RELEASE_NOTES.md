@@ -1,5 +1,10 @@
 # Release Notes
 
+## v1.5.6 — Repository ID in SSH key comments
+
+- The manager now shows and copies its public SSH key with the repository ID in place of the `new` placeholder. This also applies to existing repositories and those converted from managed to external.
+- The key and its fingerprint stay the same. No changes are needed on the SSH server.
+
 ## v1.5.5 — Multiple SSH addresses for external repositories
 
 - Add alternate addresses for the same SSH server once per repository. Select an address on the device or in a backup job. All jobs for the same device and repository share the selection.
