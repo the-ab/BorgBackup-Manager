@@ -988,7 +988,7 @@ function renderRefreshedView(view, changed, background, previousRepos) {
       && ['hosts', 'jobs', 'repos'].some(key => changed.has(key))) fillSelects();
   switch (view) {
     case 'dashboard': if (state.dashboard) renderDashboard(state.dashboard); break;
-    case 'hosts': renderHosts(); break;
+    case 'hosts': if (!editing) renderHostEndpoints(); renderHosts(); break;
     case 'repositories':
       if (!background || !editing || repositoryAvailabilityChanged(previousRepos, state.repos)) renderRepos();
       break;
@@ -1427,7 +1427,7 @@ function renderRepos() {
   const visibleRepositories = state.repos.filter((repo) => {
     if (!repositoryQuery) return true;
     const repositoryType = repo.managed ? 'verwaltet managed' : 'extern external ssh';
-    const searchable = [repo.id, repo.name, repo.location, repo.backup_ssh_endpoint, ...Object.values(repo.external_ssh_endpoints || {}), repo.encryption_mode, repositoryType]
+    const searchable = [repo.id, repo.name, repo.location, repo.backup_ssh_endpoint, ...(repo.external_ssh_addresses || []), repo.encryption_mode, repositoryType]
       .map((value) => String(value ?? '')).join(' ').toLocaleLowerCase(currentLocale());
     return searchable.includes(repositoryQuery);
   });
@@ -1837,9 +1837,11 @@ function fillSelects(skipView = null) {
   const jobs = state.jobs.map((job) =>
     `<option value="${job.id}">${esc(job.name)} · ${esc(jobTargetLabel(job.repository_id, job.host_id))}</option>`
   ).join('');
+  if (skipView !== 'hosts' && !dirtyViews.has('hosts') && !state.entityEditForm) renderHostEndpoints();
   if (skipView !== 'jobs' && !dirtyViews.has('jobs')) {
     $$('select[name=host_id]').forEach((select) => replaceOptions(select, hosts));
     $$('select[name=repository_id]').forEach((select) => replaceOptions(select, repos));
+    renderJobEndpoint();
   }
   if (skipView !== 'schedules' && !dirtyViews.has('schedules')) {
     fillScheduleChoices();
@@ -3645,6 +3647,7 @@ function openEntityEditDialog(form, title) {
 }
 
 function resetHostForm() {
+  renderHostEndpoints();
   const form = $('#host-form'); form.reset(); form.elements.id.value = ''; form.elements.port.value = '22'; form.elements.enabled.checked = true; form.elements.host_key.value = '';
   $('#host-form-title').textContent = 'Gerät hinzufügen'; $('#host-submit').textContent = 'Gerät speichern'; $('#cancel-host-edit').classList.add('hidden');
   clearPendingHostKey();
@@ -3655,6 +3658,7 @@ function editHost(id) {
   const form = $('#host-form');
   for (const name of ['id', 'name', 'address', 'username', 'port', 'host_key']) form.elements[name].value = host[name] ?? '';
   form.elements.enabled.checked = host.enabled;
+  renderHostEndpoints(host.id);
   $('#host-form-title').textContent = 'Gerät bearbeiten'; $('#host-submit').textContent = 'Änderungen speichern'; $('#cancel-host-edit').classList.remove('hidden');
   clearPendingHostKey(host.host_key ? 'Gespeicherter Hostschlüssel wird beibehalten.' : 'SSH-Fingerprint muss geprüft werden.');
   $('#host-fingerprint-box').classList.toggle('confirmed', Boolean(host.host_key));
@@ -3710,23 +3714,63 @@ async function deleteHostSshAction(id) {
   } catch (error) { toast(error.message, true); }
 }
 
-function renderDeviceEndpoints(routes = {}) {
-  const box = $('#repo-device-routes');
-  const grid = $('#repo-device-fields');
-  const hosts = [...state.hosts].sort((a, b) => a.name.localeCompare(b.name, currentLocale(), {numeric: true}));
-  grid.innerHTML = hosts.map((host) => `<label>${esc(host.name)} · ${esc(host.address)}
-    <input name="device_endpoint_${host.id}" value="${esc(routes[host.id] || '')}" maxlength="259"
-      spellcheck="false" autocomplete="off" placeholder="Standard übernehmen" aria-describedby="repo-device-routes-help"/>
-  </label>`).join('') || '<p class="hint">Noch keine Geräte angelegt.</p>';
-  box.open = Object.keys(routes).length > 0;
+function deviceRouteOptions(repo, hostId) {
+  const selected = repo.external_ssh_endpoints?.[hostId];
+  const standard = currentLanguage() === 'en' ? 'Default' : 'Standard';
+  const address = sshDisplayAddress(repo.location);
+  return `<option value="">${standard}${address ? ' · ' + esc(address) : ''}</option>` +
+    repo.external_ssh_addresses.map((entry) =>
+      `<option value="${esc(entry)}" ${selected === entry ? 'selected' : ''}>${esc(entry)}</option>`
+    ).join('');
 }
 
-function readDeviceEndpoints(form) {
-  const routes = {};
-  for (const [name, value] of form) {
-    if (name.startsWith('device_endpoint_') && value.trim()) routes[name.slice('device_endpoint_'.length)] = value.trim();
+function sshDisplayAddress(location, endpoint = '') {
+  try {
+    const standard = /^ssh:\/\//i.test(location) ? new URL(location) : null;
+    const host = standard?.hostname || location.match(/^[^/@:]+@([^/:]+):/)?.[1];
+    if (!host) return '';
+    const override = endpoint ? new URL('ssh://' + endpoint) : null;
+    return (override?.hostname || host) + ':' + (override?.port || standard?.port || '22');
+  } catch {
+    return '';
   }
-  return routes;
+}
+
+function renderHostEndpoints(hostId = '') {
+  const box = $('#host-device-routes');
+  const repos = state.repos.filter((repo) => !repo.managed && repo.external_ssh_addresses?.length);
+  box.classList.toggle('hidden', !repos.length);
+  $('#host-device-fields').innerHTML = repos.map((repo) =>
+    `<label>${esc(repo.name)}<select name="repo_endpoint_${repo.id}">${deviceRouteOptions(repo, hostId)}</select></label>`
+  ).join('');
+  box.open = repos.some((repo) => repo.external_ssh_endpoints?.[hostId]);
+}
+
+function renderJobEndpoint() {
+  const fields = $('#job-form').elements;
+  const repo = state.repos.find((item) => item.id === +fields.repository_id.value);
+  const select = fields.external_ssh_endpoint;
+  select.disabled = !fields.host_id.value || repo?.managed || !repo?.external_ssh_addresses?.length;
+  $('#job-device-route').classList.toggle('hidden', select.disabled);
+  select.innerHTML = select.disabled ? '' : deviceRouteOptions(repo, fields.host_id.value);
+}
+
+// Only submit explicit changes. An unrelated edit in a stale form must not
+// undo a route saved via another job for the same device.
+function routeChange(select) {
+  if (select.disabled) return undefined;
+  const original = [...select.options].find((option) => option.defaultSelected)?.value || '';
+  return original === select.value ? undefined : (select.value || null);
+}
+
+function showDeviceAssignments(repo) {
+  const list = $('#repo-device-assignments');
+  const assignments = Object.entries(repo?.external_ssh_endpoints || {});
+  list.classList.toggle('hidden', !assignments.length);
+  list.innerHTML = assignments.map(([id, address]) => {
+    const host = state.hosts.find((item) => item.id === +id);
+    return `<div>${esc(host?.name || '#' + id)} → <code>${esc(address)}</code></div>`;
+  }).join('');
 }
 
 function resetRepositoryForm() {
@@ -3738,7 +3782,7 @@ function resetRepositoryForm() {
   $('#repo-form-title').textContent = 'Repository hinzufügen'; $('#cancel-repo-edit').classList.add('hidden');
   $('#repo-manager-key-info').classList.add('hidden'); $('#repo-manager-key-info').innerHTML = '';
   clearRepositoryStatus();
-  renderDeviceEndpoints();
+  showDeviceAssignments(null);
   toggleRepositoryMode();
 }
 
@@ -3749,7 +3793,8 @@ function editRepository(id) {
   form.elements.managed.value = String(repo.managed); form.elements.location.value = repo.managed ? '' : repo.location;
   form.elements.backup_ssh_endpoint.value = repo.backup_ssh_endpoint || '';
   form.elements.restore_ssh_endpoint.value = repo.restore_ssh_endpoint || '';
-  renderDeviceEndpoints(repo.external_ssh_endpoints);
+  form.elements.external_ssh_addresses.value = (repo.external_ssh_addresses || []).join('\n');
+  showDeviceAssignments(repo);
   const serverVersion = form.elements.borg_server_version;
   const customBorgPath = !repo.managed && repo.borg_server_version === null;
   serverVersion.querySelector('option[value=""]').hidden = !customBorgPath;
@@ -3853,7 +3898,7 @@ function toggleRepositoryMode() {
   const editing = Boolean(form.elements.id.value);
   const importing = Boolean(form.elements.import_directory.value);
   $('#repo-external-fields').classList.toggle('hidden', managed);
-  if (!managed && !$('#repo-device-fields input')) renderDeviceEndpoints(existingRepository?.external_ssh_endpoints);
+  form.elements.external_ssh_addresses.disabled = managed;
   $('#repo-restore-ssh-fields').classList.toggle('hidden', !managed);
   form.elements.backup_ssh_endpoint.disabled = !managed;
   form.elements.restore_ssh_endpoint.disabled = !managed;
@@ -3939,7 +3984,7 @@ function resetJobForm() {
   form.elements.manual_prune_after_backup.checked = false; form.elements.manual_compact_after_prune.checked = false;
   $('#archive-prefix-hint').textContent = 'Automatisches Präfix wird nach dem Speichern erzeugt.';
   $('#job-form-title').textContent = 'Backup-Job erstellen'; $('#job-submit').textContent = 'Job speichern'; $('#cancel-job-edit').classList.add('hidden');
-  toggleCompressionMode(); syncManualMaintenanceOptions();
+  toggleCompressionMode(); syncManualMaintenanceOptions(); renderJobEndpoint();
 }
 
 function editJob(id) {
@@ -3958,7 +4003,7 @@ function editJob(id) {
   form.elements.manual_prune_after_backup.checked = Boolean(job.manual_prune_after_backup); form.elements.manual_compact_after_prune.checked = Boolean(job.manual_compact_after_prune);
   $('#archive-prefix-hint').textContent = 'Effektiver Archivname: ' + job.archive_prefix + job.archive_template;
   $('#job-form-title').textContent = 'Backup-Job bearbeiten'; $('#job-submit').textContent = 'Änderungen speichern'; $('#cancel-job-edit').classList.remove('hidden');
-  toggleCompressionMode(); syncManualMaintenanceOptions();
+  toggleCompressionMode(); syncManualMaintenanceOptions(); renderJobEndpoint();
   openEntityEditDialog(form, currentLanguage() === 'en' ? 'Edit backup job' : 'Backup-Job bearbeiten');
 }
 
@@ -4013,8 +4058,13 @@ function bindForm(selector, handler, impacts) {
 
 bindForm('#host-form', (form) => {
   const id = form.get('id');
-  return api(id ? `/hosts/${id}` : '/hosts', {method: id ? 'PUT' : 'POST', body: JSON.stringify({name: form.get('name'), address: form.get('address'), username: form.get('username'), port: +form.get('port'), enabled: form.get('enabled') === 'on', host_key: form.get('host_key')})});
-}, ['dashboard', 'hosts', 'jobs']);
+  const routes = {};
+  for (const select of $$('#host-device-fields select')) {
+    const changed = routeChange(select);
+    if (changed !== undefined) routes[select.name.slice('repo_endpoint_'.length)] = changed;
+  }
+  return api(id ? `/hosts/${id}` : '/hosts', {method: id ? 'PUT' : 'POST', body: JSON.stringify({name: form.get('name'), address: form.get('address'), username: form.get('username'), port: +form.get('port'), enabled: form.get('enabled') === 'on', host_key: form.get('host_key'), repository_ssh_endpoints: routes})});
+}, ['dashboard', 'hosts', 'jobs', 'repositories']);
 
 bindForm('#host-ssh-action-form', (form) => {
   const id = form.get('id');
@@ -4046,7 +4096,7 @@ bindForm('#repo-form', (form) => {
   if (importDirectory) return api('/repositories/import', {method: 'POST', body: JSON.stringify({...fields, directory_name: importDirectory})});
   return api(id ? `/repositories/${id}` : '/repositories', {method: id ? 'PUT' : 'POST', body: JSON.stringify({
     ...fields, managed, location: managed ? null : form.get('location'), passphrase_env: null,
-    external_ssh_endpoints: managed ? undefined : readDeviceEndpoints(form),
+    external_ssh_addresses: managed ? undefined : lines(form.get('external_ssh_addresses')),
     convert_to_external: existing?.managed && !managed ? form.has('convert_to_external') : undefined,
     external_ssh_private_key: managed ? null : (form.get('external_ssh_private_key') || null),
     external_known_hosts: managed ? null : (form.get('external_known_hosts') || null),
@@ -4056,6 +4106,8 @@ bindForm('#repo-form', (form) => {
   })});
 }, ['dashboard', 'repositories', 'jobs', 'hosts', 'schedules']);
 
+$('#job-form').elements.host_id.addEventListener('change', renderJobEndpoint);
+$('#job-form').elements.repository_id.addEventListener('change', renderJobEndpoint);
 bindForm('#job-form', (form) => {
   const compression = form.get('compression') === 'custom' ? form.get('compression_custom').trim() : form.get('compression');
   if (!compression) throw new Error('Kompressionsspezifikation fehlt');
@@ -4065,7 +4117,7 @@ bindForm('#job-form', (form) => {
     stall_warn_minutes: +(form.get('stall_warn_minutes') ?? 30),
     stall_abort_minutes: +(form.get('stall_abort_minutes') ?? 60),
     max_runtime_minutes: +form.get('max_runtime_minutes')};
-  return api(id ? `/jobs/${id}` : '/jobs', {method: id ? 'PUT' : 'POST', body: JSON.stringify({name: form.get('name'), host_id: +form.get('host_id'), repository_id: +form.get('repository_id'), source_paths: lines(form.get('source_paths')), exclude_patterns: lines(form.get('exclude_patterns')), archive_template: form.get('archive_template'), compression, prune_options: Object.fromEntries(['last', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'].map((key) => [key, +form.get(key)]).filter(([, value]) => value > 0)), create_options: createOptions, manual_prune_after_backup: form.get('manual_prune_after_backup') === 'on', manual_compact_after_prune: form.get('manual_compact_after_prune') === 'on', enabled: form.get('enabled') === 'on'})});
+  return api(id ? `/jobs/${id}` : '/jobs', {method: id ? 'PUT' : 'POST', body: JSON.stringify({name: form.get('name'), host_id: +form.get('host_id'), repository_id: +form.get('repository_id'), external_ssh_endpoint: routeChange($('#job-form').elements.external_ssh_endpoint), source_paths: lines(form.get('source_paths')), exclude_patterns: lines(form.get('exclude_patterns')), archive_template: form.get('archive_template'), compression, prune_options: Object.fromEntries(['last', 'hourly', 'daily', 'weekly', 'monthly', 'yearly'].map((key) => [key, +form.get(key)]).filter(([, value]) => value > 0)), create_options: createOptions, manual_prune_after_backup: form.get('manual_prune_after_backup') === 'on', manual_compact_after_prune: form.get('manual_compact_after_prune') === 'on', enabled: form.get('enabled') === 'on'})});
 }, ['dashboard', 'jobs', 'hosts', 'repositories', 'schedules']);
 
 
@@ -4819,15 +4871,10 @@ function renderRestoreTargets() {
   route.textContent = '';
   const targetId = +select.value || original?.id;
   const override = repo?.managed ? repo.restore_ssh_endpoint : repo?.external_ssh_endpoints?.[targetId];
-  if (repo?.managed || override || /^ssh:\/\//i.test(repo?.location || '')) {
-    try {
-      const standard = /^ssh:\/\//i.test(repo.location) ? new URL(repo.location) : null;
-      const endpoint = override ? new URL('ssh://' + override) : standard;
-      const label = currentLanguage() === 'en' ? 'Restore SSH endpoint' : 'SSH-Endpunkt für den Restore';
-      route.textContent = label + ' · ' + endpoint.hostname + ':' + (endpoint.port || standard?.port || '22');
-    } catch {
-      route.textContent = currentLanguage() === 'en' ? 'Invalid restore SSH endpoint' : 'Ungültiger SSH-Endpunkt für den Restore';
-    }
+  const destination = repo ? sshDisplayAddress(repo.location, override) : '';
+  if (destination) {
+    const label = currentLanguage() === 'en' ? 'Restore SSH endpoint' : 'SSH-Endpunkt für den Restore';
+    route.textContent = label + ' · ' + destination;
   }
   route.classList.toggle('hidden', !route.textContent);
   if (original?.id === +select.value) select.value = '';
