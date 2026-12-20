@@ -5,7 +5,7 @@ import re
 _FILE_STATUS_RE = re.compile(r"^\s*(?:(?i:Remote):\s*)?([AMUCERdbchsfipx?+\-.])\s+\S")
 _PERMISSION_ERROR_RE = re.compile(r"(?:PermissionError:\s*)?\[Errno 13\] Permission denied:\s*[\"\'][^\"\']+[\"\']", re.IGNORECASE)
 _ERROR_MARKERS = (
-    "error", "failed", "failure", "exception", "traceback", "permission denied",
+    "ssh-fehler ·", "error", "failed", "failure", "exception", "traceback", "permission denied",
     "connection closed", "connection refused", "timed out", "timeout", "no such file",
     "not found", "repository does not exist", "not a borg repository", "passphrase",
     "integrity", "lock timeout", "failed to create/acquire the lock", "read-only",

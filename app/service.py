@@ -51,7 +51,7 @@ from app.repository_sizes import (
 from app.archive_cache import invalidate_archive_cache, store_archive_cache
 from app.archive_mounts import archive_mount_is_active
 from app.repository_cache import clear_repository_manager_cache, clear_repository_manager_cache_locks
-from app.repository_diagnostics import compact_repository_diagnostic, manager_location_change
+from app.repository_diagnostics import compact_repository_diagnostic, manager_location_change, probe_diagnosis
 from app.repository_io import (
     Mount, NfsProbeBusy, NfsTargetChanged, check_nfs_repository, kernel_mounts, lexical_path,
     nfs_mount, nfs_server_io_bytes,
@@ -1873,7 +1873,11 @@ async def _execute_run_inner(
             clean_source = output if action == "backup" else (run.output or output)
             clean_output = strip_borg_item_lines(clean_source)[-stdout_tail_bytes:]
             filtered_error = strip_borg_item_lines(extract_error_output(error))[-stderr_tail_bytes:]
-            if technical_error_id:
+            if action == "probe" and status == "failed" and (failure := probe_diagnosis(technical_stream)):
+                filtered_error = failure["title"] + " · " + failure["detail"]
+                if technical_error_id:
+                    filtered_error += f" Technische Details: Debug-Log, Fehler-ID {technical_error_id}."
+            elif technical_error_id:
                 if detail_requires_debug_log(filtered_error):
                     filtered_error = public_error_message(technical_error_id)
                 elif filtered_error:

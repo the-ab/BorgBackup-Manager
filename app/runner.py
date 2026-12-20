@@ -26,7 +26,7 @@ from app.external_repository import storage_probe_target_from_location
 from app.models import Host, Job, Repository
 from app.repository_cache import manager_repository_cache_dir
 from app.repository_io import Mount
-from app.restore_endpoint import BACKUP_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, RESTORE_ENDPOINT_KEY, managed_ssh_options, parse_managed_endpoint
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, RESTORE_ENDPOINT_KEY, managed_ssh_options, parse_managed_endpoint, ssh_authority
 from app.restore_plan import RESTORE_PLAN
 from app.restore_rate import RESTORE_PROBE, RestoreMeter
 from app.schemas import validate_create_options
@@ -180,7 +180,7 @@ def _common_repository_env(repository: Repository) -> dict[str, str]:
 
 
 def _remote_env(
-    repository: Repository, *, host_id: int, verbose_ssh: bool = False, restore: bool = False,
+    repository: Repository, *, host_id: int | None = None, verbose_ssh: bool = False, restore: bool = False,
 ) -> dict[str, str]:
     env = _common_repository_env(repository)
     if repository.id is None:
@@ -2029,6 +2029,14 @@ if ! ssh-keyscan -T 10 -t ed25519 -p {repository_port} {shlex.quote(repository_h
 fi
 cat "$scan_file"
 '''
+        elif _repository_uses_ssh(job.repository):
+            host, port = ssh_authority(job.repository.location)
+            endpoint = _external_endpoint(job.repository, job.host.id)
+            if endpoint:
+                host, override = parse_managed_endpoint(endpoint)
+                port = override or port
+            address = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            checks = f"printf '%s\\n' {shlex.quote('SSH (Client → Repository) · ' + address)}"
         script = rf'''
 set -eu
 printf '%s\n' '=== Borg-Client ==='

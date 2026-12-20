@@ -95,7 +95,7 @@ from app.external_repository import (
     public_key_from_private, repository_location_uses_ssh, scan_repository_host_key,
     storage_probe_target_from_location,
 )
-from app.repository_diagnostics import compact_repository_diagnostic, manager_location_change, relocated_from
+from app.repository_diagnostics import compact_repository_diagnostic, manager_location_change, probe_diagnosis, relocated_from
 from app.system_network import sample_manager_network
 from app.header_network import discover_interfaces as discover_header_network_interfaces, sample_interfaces as sample_header_network_interfaces
 from app.system_diagnostics import repository_access_diagnostic
@@ -4089,7 +4089,9 @@ def run_json(
         warning_summary = parse_borg_warnings(diagnostic_text) or unresolved_warning_summary()
     diagnosis = None
     if row.status in {"failed", "warning"}:
-        diagnosis = warning_diagnosis(warning_summary) or diagnose_run(
+        if row.action == "probe" and row.status == "failed":
+            diagnosis = probe_diagnosis(diagnostic_text)
+        diagnosis = diagnosis or warning_diagnosis(warning_summary) or diagnose_run(
             diagnostic_text, "", manager=row.action not in {"backup", "restore", "probe", "confirm-location"},
         )
     if (
