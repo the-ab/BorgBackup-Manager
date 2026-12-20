@@ -1887,6 +1887,9 @@ async def _execute_run_inner(
                     )[-stderr_tail_bytes:]
                 else:
                     filtered_error = public_error_message(technical_error_id)
+            if failed_exit_code == 137:
+                # Keep the actual status even when a preceding warning survived filtering.
+                filtered_error = (filtered_error.rstrip() + "\nExit code: 137").strip()[-stderr_tail_bytes:]
             run.output = clean_output
             run.error = filtered_error
             preview_parts = [part for part in (clean_output, filtered_error) if part]

@@ -392,3 +392,36 @@ def test_failure_summary_recognizes_borg_and_manager_failures():
             assert expected in reason and "private" not in "".join(lines)
             if "240" in raw or "90" in raw:
                 assert ("240 min" if "240" in raw else "90 min") in " ".join(lines)
+
+
+def test_exit_137_mail_precedes_relocation_warning(monkeypatch):
+    subject, body, _ = _failed_email(monkeypatch, error="Warning: was previously located at", exit_code=137)
+    assert "Möglicher RAM-Mangel" in subject and "137" in body and "Swap" in body
+    subject, body, _ = _failed_email(monkeypatch, language="en", error="Exit code: 137", exit_code=None)
+    assert "Possible memory shortage" in subject and "137" in body and "OOM" in body
+
+
+def test_exit_137_after_warning_in_service_and_api(monkeypatch):
+    import asyncio
+    from app import main, service
+    from app.runner import Command
+
+    Base.metadata.create_all(engine)
+    monkeypatch.setattr(service, "notify_run_completion", lambda *_args, **_kw: None)
+    with SessionLocal() as db:
+        row = Run(action="confirm-location", status="queued")
+        db.add(row)
+        db.commit()
+        rid = row.id
+    command = Command(["sh", "-c", "echo 'Warning: was previously located at /old' >&2; echo Killed >&2; exit 137"], "test")
+    asyncio.run(service.execute_run(rid, command, refresh_size_after=False))
+    with SessionLocal() as db:
+        row = db.get(Run, rid)
+        assert row.status == "failed" and "previously" in row.error
+        for details in (True, False):
+            result = main.run_json(row, include_details=details)
+            assert "137" in result["diagnosis"]["title"] and "RAM" in result["diagnosis"]["title"]
+            if details:
+                assert "Exit code: 137" in result["error"]
+        row.status = "cancelled"
+        assert not main.run_json(row)["diagnosis"]

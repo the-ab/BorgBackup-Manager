@@ -4173,6 +4173,13 @@ def run_json(
                 "Nur wenn sicher kein Prozess mehr läuft, die verwaiste Sperre mit break-lock entfernen."
             ),
         }
+    killed = row.status == "failed" and (row.error or "").splitlines()[-1:] == ["Exit code: 137"]
+    if killed:
+        diagnosis = {
+            "title": "Exit-Code 137 · Möglicher RAM-Mangel",
+            "detail": "Der Prozess wurde beendet. Die Ursache lässt sich aus dem Exit-Code allein nicht bestimmen.",
+            "action": "Auf dem ausführenden Gerät RAM, Swap und das Kernelprotokoll auf OOM-Meldungen prüfen.",
+        }
     duration = None
     if row.started_at:
         started = row.started_at.replace(tzinfo=timezone.utc) if row.started_at.tzinfo is None else row.started_at
@@ -4186,6 +4193,8 @@ def run_json(
     version = row.borg_version if version_tuple(row.borg_version) else parse_borg_version(version_source)
     compatibility = classify_borg_version(version) if version else None
     display_error = extract_error_output(row.error or "")
+    if killed and "Exit code: 137" not in display_error.splitlines():
+        display_error = (display_error + "\nExit code: 137").strip()
     if not display_error and row.status in {"failed", "warning"}:
         display_error = extract_error_output(diagnostic_text)
     backup_progress = None
