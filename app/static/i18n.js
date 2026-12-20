@@ -2,6 +2,30 @@
   'use strict';
 
   const exact = {
+      "Weitere SSH-Adressen für Geräte": "Additional SSH addresses for devices",
+      "Eine Adresse desselben SSH-Servers pro Zeile. Ohne Port gilt der Port der Repository-URL. Die Auswahl erfolgt beim Gerät oder im Backup-Job. Der Manager verwendet die URL und prüft denselben Hostschlüssel.": "Enter one address of the same SSH server per line. Omit the port to use the repository URL port. Choose the address on the device or backup job. The manager uses the URL and checks the same host key.",
+      "SSH-Endpunkte für externe Repositories": "SSH endpoints for external repositories",
+      "Die Auswahl gilt für alle Jobs dieses Geräts und für Wiederherstellungen auf dieses Gerät.": "The selection applies to all jobs for this device and restores to it.",
+      "SSH-Endpunkt des Geräts": "Device SSH endpoint",
+      "Gilt für alle Jobs dieses Geräts mit diesem Repository und für Wiederherstellungen auf dieses Gerät.": "Applies to all jobs for this device and repository, and to restores to this device.",
+      "Doppelte SSH-Adresse für das Repository.": "Duplicate SSH address for this repository.",
+      "Unbekanntes Repository für den SSH-Endpunkt.": "Unknown repository for this SSH endpoint.",
+      "SSH-Adresse noch in Verwendung. Zuerst die betroffenen Geräte umstellen.": "SSH address still in use. Switch the affected devices first.",
+      "SSH-Adresse gehört nicht zum gewählten Repository. Bitte neu laden.": "SSH address does not belong to the selected repository. Please reload.",
+      "SSH-Fehler · Hostschlüssel nicht bestätigt": "SSH error · Host key not verified",
+      "SSH-Fehler · Anmeldung abgelehnt": "SSH error · Authentication rejected",
+      "SSH-Fehler · Name nicht auflösbar": "SSH error · Name resolution failed",
+      "SSH-Fehler · Ziel nicht erreichbar": "SSH error · Destination unreachable",
+      "SSH-Fehler · Verbindung abgelehnt": "SSH error · Connection refused",
+      "SSH-Fehler · Zeitüberschreitung": "SSH error · Connection timed out",
+      "Den Fingerprint auf einem unabhängigen Weg vergleichen und den hinterlegten Hostschlüssel prüfen.": "Compare the fingerprint independently and check the stored host key.",
+      "Benutzer, öffentlichen Schlüssel und dessen Freigabe am SSH-Ziel prüfen.": "Check the account and public key authorization at the SSH destination.",
+      "Hostnamen und DNS auf dem Ausgangsgerät prüfen.": "Check the hostname and DNS on the initiating device.",
+      "Route, Gateway und Firewall zwischen den beteiligten Netzen prüfen.": "Check routing, gateway and firewall between the networks.",
+      "Zieladresse, Port und SSH-Dienst prüfen.": "Check the destination, port and SSH service.",
+      "SSH-Adresse, Port, Routing und Firewall vom Ausgangsgerät aus prüfen.": "Check the SSH address, port, routing and firewall from the initiating device.",
+      "Der Manager konnte die SSH-Verbindung zum Gerät nicht herstellen.": "The manager could not connect to the device over SSH.",
+      "Das Gerät konnte die SSH-Verbindung zum Repository nicht herstellen.": "The device could not connect to the repository over SSH.",
       "Zentrale für deine Backups.": "Your backup control center.",
       "Benutzername": "Username",
       "Passwort": "Password",
@@ -1183,6 +1207,8 @@
       return leading + translateRaw(debugReference[1]) + ` Technical details: debug log, error ID ${debugReference[2]}.` + trailing;
     }
     if (exact[core]) return leading + exact[core] + trailing;
+    const probe = core.match(/^(SSH-Fehler · [^·]+) · (.+)$/);
+    if (probe) return leading + translateRaw(probe[1]) + ' · ' + translateRaw(probe[2]) + trailing;
     for (const [pattern, replacement] of patterns) {
       if (pattern.test(core)) return leading + core.replace(pattern, replacement) + trailing;
     }

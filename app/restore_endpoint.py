@@ -1,4 +1,4 @@
-"""Transport override for a managed repository, independent of Borg's location."""
+"""SSH transport endpoints independent of Borg's repository location."""
 
 import ipaddress
 import re
@@ -7,6 +7,8 @@ from urllib.parse import urlsplit
 
 # Keep this non-secret setting in the repository's existing JSON field. It
 # must never become part of the environment passed to Borg or SSH.
+SSH_ADDRESSES_KEY = "BBM_EXTERNAL_SSH_ADDRESSES"
+DEVICE_ENDPOINTS_KEY = "BBM_EXTERNAL_SSH_ENDPOINTS"
 BACKUP_ENDPOINT_KEY = "BBM_BACKUP_SSH_ENDPOINT"
 RESTORE_ENDPOINT_KEY = "BBM_RESTORE_SSH_ENDPOINT"
 
@@ -32,16 +34,26 @@ def parse_managed_endpoint(value: str) -> tuple[str, int | None]:
     return host, port
 
 
+def ssh_authority(location: str) -> tuple[str, int]:
+    """Original host for known_hosts, including Borg's user@host:path syntax."""
+    original = urlsplit(location)
+    if original.scheme == "ssh" and original.hostname:
+        alias = original.hostname
+        port = original.port if original.port is not None else 22
+    else:
+        match = re.fullmatch(r"[^/@:]+@([a-zA-Z0-9._-]+):.+", location)
+        if not match:
+            raise ValueError("Expected an SSH repository URL")
+        alias, port = match[1].lower(), 22
+    if not re.fullmatch(r"[a-zA-Z0-9._:-]+", alias) or not port:
+        raise ValueError("Invalid repository SSH host or port")
+    return alias, port
+
+
 def managed_ssh_options(location: str, endpoint: str) -> str:
     """Route to another listener while retaining the original known_hosts pin."""
     host, port = parse_managed_endpoint(endpoint)
-    original = urlsplit(location)
-    if original.scheme != "ssh" or not original.hostname:
-        raise ValueError("Managed repository has no SSH location")
-    alias = original.hostname
-    if not re.fullmatch(r"[a-zA-Z0-9._:-]+", alias):
-        raise ValueError("Invalid managed repository hostname")
-    original_port = original.port or 22
+    alias, original_port = ssh_authority(location)
     if original_port != 22:
         alias = f"[{alias}]:{original_port}"
     return (

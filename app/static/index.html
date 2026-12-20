@@ -6,27 +6,27 @@
 <meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>BorgBackup Manager</title>
 <meta content="#174c46" name="theme-color"/>
-<link href="/static/favicon.svg?v=1.5.4" rel="icon" type="image/svg+xml"/>
-<script src="/static/theme-init.js?v=1.5.4"></script>
-<link href="/static/style.css?v=1.5.4" rel="stylesheet"/>
+<link href="/static/favicon.svg?v=1.5.5" rel="icon" type="image/svg+xml"/>
+<script src="/static/theme-init.js?v=1.5.5"></script>
+<link href="/static/style.css?v=1.5.5" rel="stylesheet"/>
 </head>
 <body>
 <div class="login-shell" id="login">
 <form class="login-card" id="login-form">
-<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.5.4"/>
+<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.5.5"/>
 <p class="eyebrow">BorgBackup Manager</p>
 <h1>Zentrale für deine Backups.</h1>
 <label>Benutzername<input autocomplete="username" autofocus="" id="login-username" required="" type="text"/></label>
 <label>Passwort<input autocomplete="current-password" id="login-password" required="" type="password"/></label>
 <label class="hidden" id="login-second-factor-field">2FA-Code oder Wiederherstellungscode<input autocomplete="one-time-code" id="login-second-factor" maxlength="32" type="text"/><small>Authenticator-Code oder einmaligen Wiederherstellungscode eingeben.</small></label>
 <button type="submit">Verwaltung öffnen</button>
-<p class="login-version">Version <b id="login-version">v1.5.4</b></p>
+<p class="login-version">Version <b id="login-version">v1.5.5</b></p>
 <p class="error" id="login-error"></p>
 </form>
 </div>
 <div class="app-shell hidden" id="app">
 <aside>
-<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.5.4"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
+<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.5.5"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
 <nav id="main-navigation">
 <span class="nav-label">Betrieb</span>
 <button class="active" data-view="dashboard">Übersicht</button>
@@ -109,6 +109,11 @@
 <p class="hint" id="host-fingerprint">Der Hostschlüssel muss vor dem Speichern bestätigt werden.</p>
 <div class="inline-actions hidden" id="host-fingerprint-actions"><button id="accept-host-key" type="button">Fingerprint bestätigen</button><button class="secondary" id="discard-host-key" type="button">Verwerfen</button></div>
 </div>
+<details id="host-device-routes" class="hidden">
+<summary>SSH-Endpunkte für externe Repositories</summary>
+<p class="hint">Die Auswahl gilt für alle Jobs dieses Geräts und für Wiederherstellungen auf dieses Gerät.</p>
+<div id="host-device-fields"></div>
+</details>
 <label class="check"><input checked="" name="enabled" type="checkbox"/> Gerät aktivieren</label>
 <div class="form-actions"><button id="host-submit" type="submit">Gerät speichern</button><button class="secondary hidden" id="cancel-host-edit" type="button">Abbrechen</button></div></form>
 <div class="panel"><div class="panel-head responsive-head"><h2>Verbundene Geräte</h2><div class="list-controls"><label>Suche<input id="host-search" placeholder="Name, Adresse, SSH-Benutzer oder Borg-Version" type="search"/></label><label>Sortierung<select id="host-sort"><option value="name-asc">Name A–Z</option><option value="name-desc">Name Z–A</option><option value="status-active">Aktive zuerst</option><option value="address-asc">Adresse</option><option value="borg-desc">Borg-Version absteigend</option></select></label></div></div><div class="bounded-list" id="host-list"></div></div>
@@ -168,6 +173,9 @@
 <label class="check"><input name="convert_to_external" type="checkbox" disabled/> Ich bestätige den Wechsel auf dasselbe Repository über SSH.</label>
 </div>
 <label>URL des vorhandenen Borg-Repositorys<input name="location" placeholder="ssh://u123456@u123456.your-storagebox.de:23/./borg-repository"/></label>
+<label>Weitere SSH-Adressen für Geräte<textarea name="external_ssh_addresses" rows="3" spellcheck="false" autocomplete="off" placeholder="nas.example.org:2222&#10;[2001:db8::8]" aria-describedby="repo-device-routes-help"></textarea></label>
+<p class="hint" id="repo-device-routes-help">Eine Adresse desselben SSH-Servers pro Zeile. Ohne Port gilt der Port der Repository-URL. Die Auswahl erfolgt beim Gerät oder im Backup-Job. Der Manager verwendet die URL und prüft denselben Hostschlüssel.</p>
+<div id="repo-device-assignments" class="hint hidden"></div>
 <label>Borg-Version auf dem Server<select name="borg_server_version" aria-describedby="repo-borg-server-version-help">
 <option value="default">Standard</option>
 <option value="1.2">1.2</option>
@@ -213,6 +221,10 @@
 <label>Name<input name="name" placeholder="Dokumente täglich" required=""/></label>
 <label>Gerät<select name="host_id" required=""></select></label>
 <label>Repository<select name="repository_id" required=""></select></label>
+<div id="job-device-route" class="hidden">
+<label>SSH-Endpunkt des Geräts<select name="external_ssh_endpoint" disabled aria-describedby="job-device-route-help"></select></label>
+<p class="hint" id="job-device-route-help">Gilt für alle Jobs dieses Geräts mit diesem Repository und für Wiederherstellungen auf dieses Gerät.</p>
+</div>
 <p class="hint">Automatische Ausführungen werden zentral unter <button class="section-link" data-target-view="schedules" type="button">Zeitpläne</button> zugeordnet. Ohne Zuordnung bleibt dieser Job manuell.</p>
 <div class="job-form-grid archive-settings">
 <label>Archivnamensvorlage<input name="archive_template" required="" value="{hostname}-{now:%Y-%m-%dT%H:%M:%S}"/><span id="archive-prefix-hint">Automatisches Job-Präfix wird beim Speichern ergänzt.</span></label>
@@ -621,6 +633,6 @@
 </dialog>
 </main>
 </div>
-<script src="/static/i18n.js?v=1.5.4"></script><script src="/static/app.js?v=1.5.4"></script>
+<script src="/static/i18n.js?v=1.5.5"></script><script src="/static/app.js?v=1.5.5"></script>
 </body>
 </html>

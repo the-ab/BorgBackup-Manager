@@ -1259,3 +1259,54 @@ async def test_restore_access_renews_until_exit_and_survives_write_error(tmp_pat
     assert pending[-1][2].cancelled()
     pending.pop()[1]()
     assert not pending and not keys.read_text()
+
+
+@pytest.mark.parametrize("location,alias,port", [
+    ("ssh://borg@nas:2222/./repo", "[nas]:2222", 2222),
+    ("ssh://borg@nas/./repo", "nas", 22),
+    ("borg@nas:repo", "nas", 22),
+])
+def test_external_routes_follow_device_without_changing_borg_location(job, monkeypatch, location, alias, port):
+    from app.restore_endpoint import DEVICE_ENDPOINTS_KEY, SSH_ADDRESSES_KEY
+
+    job.repository.storage_path = None
+    job.repository.location = location
+    settings = {SSH_ADDRESSES_KEY: ["alternate.example", "[::1]:2200"],
+                DEVICE_ENDPOINTS_KEY: {"3": "alternate.example", "8": "[::1]:2200"}}
+    job.repository.extra_env_json = json.dumps(settings)
+    monkeypatch.setattr("app.runner.get_repository_secret", lambda repo, name: {
+        "external_ssh_private_key": "temporary-identity", "external_known_hosts": "temporary-pin",
+    }.get(name))
+    primary = backup_command(job)
+    assert "bbm_net_target=alternate.example" in primary.argv[-1]
+    probe = repository_command(job, "probe")
+    assert f"alternate.example:{port}" in probe.argv[-1]
+    confirm = repository_command(job, "confirm-location")
+    assert "BORG_RELOCATED_REPO_ACCESS_IS_OK" in confirm.argv[-1]
+    assert "BORG_RELOCATED_REPO_ACCESS_IS_OK" not in primary.argv[-1]
+    for cmd in (primary, probe, confirm):
+        assert location in cmd.argv[-1]
+        assert f"HostName=alternate.example -o Port={port}" in cmd.argv[-1]
+        assert f"HostKeyAlias={alias}" in cmd.argv[-1]
+        assert "StrictHostKeyChecking=yes" in cmd.argv[-1]
+        assert "GlobalKnownHostsFile=/dev/null" in cmd.argv[-1]
+        for hidden in ("temporary-identity", "temporary-pin", "[::1]", DEVICE_ENDPOINTS_KEY, SSH_ADDRESSES_KEY):
+            assert hidden not in cmd.argv[-1] and hidden not in cmd.preview
+
+    target = Host(id=8, name="target", username="backup", address="192.0.2.2",
+                  port=22, host_key=job.host.host_key, enabled=True)
+    for dry in (True, False):
+        cmd = restore_command(job, "bbm-job-42-host-2026", [], "/srv/output", dry, target_host=target)
+        assert "HostName=::1 -o Port=2200" in cmd.argv[-1]
+        assert "alternate.example" not in cmd.argv[-1]
+    target.id = 99
+    cmd = restore_command(job, "bbm-job-42-host-2026", [], "/srv/output", True, target_host=target)
+    assert "HostKeyAlias=" not in cmd.argv[-1]
+    manager = repository_validation_command(job.repository)
+    assert manager.env["BORG_REPO"] == location
+    assert "alternate.example" not in str(manager.argv) + str(manager.env)
+
+    settings[DEVICE_ENDPOINTS_KEY]["3"] = "host -o ProxyCommand=bad"
+    job.repository.extra_env_json = json.dumps(settings)
+    with pytest.raises(ValueError):
+        backup_command(job)

@@ -26,7 +26,7 @@ from app.external_repository import storage_probe_target_from_location
 from app.models import Host, Job, Repository
 from app.repository_cache import manager_repository_cache_dir
 from app.repository_io import Mount
-from app.restore_endpoint import BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY, managed_ssh_options, parse_managed_endpoint
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, RESTORE_ENDPOINT_KEY, managed_ssh_options, parse_managed_endpoint, ssh_authority
 from app.restore_plan import RESTORE_PLAN
 from app.restore_rate import RESTORE_PROBE, RestoreMeter
 from app.schemas import validate_create_options
@@ -127,9 +127,16 @@ def _managed_backup_endpoint(repository: Repository) -> str | None:
     return json.loads(repository.extra_env_json or "{}").get(BACKUP_ENDPOINT_KEY)
 
 
-def _repository_network_host(repository: Repository) -> str | None:
+def _external_endpoint(repository: Repository, host_id: int | None) -> str | None:
+    if repository.storage_path or host_id is None or not _repository_uses_ssh(repository):
+        return None
+    routes = json.loads(repository.extra_env_json or "{}").get(DEVICE_ENDPOINTS_KEY, {})
+    return routes.get(str(host_id))
+
+
+def _repository_network_host(repository: Repository, host_id: int | None = None) -> str | None:
     """Return the source-side network target for an SSH repository."""
-    endpoint = _managed_backup_endpoint(repository)
+    endpoint = _managed_backup_endpoint(repository) or _external_endpoint(repository, host_id)
     if endpoint:
         return parse_managed_endpoint(endpoint)[0]
     location = str(repository.location or "").strip()
@@ -172,7 +179,9 @@ def _common_repository_env(repository: Repository) -> dict[str, str]:
     return env
 
 
-def _remote_env(repository: Repository, *, verbose_ssh: bool = False, restore: bool = False) -> dict[str, str]:
+def _remote_env(
+    repository: Repository, *, host_id: int | None = None, verbose_ssh: bool = False, restore: bool = False,
+) -> dict[str, str]:
     env = _common_repository_env(repository)
     if repository.id is None:
         raise ValueError("Repository must be persisted before client cache isolation is used")
@@ -206,6 +215,9 @@ def _remote_env(repository: Repository, *, verbose_ssh: bool = False, restore: b
         env["_BBM_EXTERNAL_SSH_KEY"] = ssh_key
         env["_BBM_EXTERNAL_KNOWN_HOSTS"] = known_hosts
         env["_BBM_EXTERNAL_SSH_VERBOSE"] = "1" if verbose_ssh else "0"
+        endpoint = _external_endpoint(repository, host_id)
+        if endpoint:
+            env["_BBM_SSH_OPTIONS"] = managed_ssh_options(repository.location, endpoint)
     return env
 
 
@@ -600,6 +612,13 @@ def _ssh_argv(
         raise ValueError(f"Host {host.name} is disabled")
     public_env = {key: value for key, value in env.items() if not key.startswith("_BBM_")}
     command_parts = list(remote_parts)
+    # The credential wrapper builds BORG_RSH with temporary files. Append only
+    # validated transport options afterwards, keeping Borg's original URL.
+    if options := env.get("_BBM_SSH_OPTIONS"):
+        command_parts = [
+            "sh", "-c", 'export BORG_RSH="${BORG_RSH:?}"' + shlex.quote(" " + options) + '\nexec "$@"',
+            "--", *command_parts,
+        ]
     cache_key = env.get("_BBM_CLIENT_CACHE_KEY", "-")
     # Every source-device Borg command must pass through the supervised wrapper,
     # even when an unencrypted managed repository needs no secret payload. This
@@ -746,7 +765,7 @@ def backup_command(job: Job) -> Command:
     # interface first and expose up to two additional active IPv4 interfaces so
     # multi-NIC clients remain visible in the live dialog. Only the route
     # interface contributes to the cumulative per-job traffic counters.
-    network_host = _repository_network_host(job.repository)
+    network_host = _repository_network_host(job.repository, job.host.id)
     network_monitor = "bbm_stop_network_monitor() { :; }"
     if network_host:
         network_monitor = rf"""
@@ -840,7 +859,7 @@ fi
 printf '%s\\n' '=============================================================================='
 exit "$bbm_rc"
 """.strip()
-    command = _ssh_argv(job.host, ["sh", "-c", script], _remote_env(job.repository))
+    command = _ssh_argv(job.host, ["sh", "-c", script], _remote_env(job.repository, host_id=job.host.id))
     command.backup_policy = BackupPolicy(
         options["stall_monitor"], options["stall_warn_minutes"],
         options["stall_abort_minutes"], options["max_runtime_minutes"],
@@ -1952,7 +1971,7 @@ def repository_command(job: Job, action: str, *, consider_checkpoints: bool = Fa
         "compact": [*_borg_base("compact"), "--verbose", "--show-rc"],
     }
     if action == "confirm-location":
-        env = _remote_env(job.repository, verbose_ssh=False)
+        env = _remote_env(job.repository, host_id=job.host.id, verbose_ssh=False)
         # Borg intentionally requires explicit approval when the same repository
         # ID appears under a different location. This one-shot action answers
         # only that single safety prompt and lets Borg update the client-side
@@ -2010,6 +2029,14 @@ if ! ssh-keyscan -T 10 -t ed25519 -p {repository_port} {shlex.quote(repository_h
 fi
 cat "$scan_file"
 '''
+        elif _repository_uses_ssh(job.repository):
+            host, port = ssh_authority(job.repository.location)
+            endpoint = _external_endpoint(job.repository, job.host.id)
+            if endpoint:
+                host, override = parse_managed_endpoint(endpoint)
+                port = override or port
+            address = f"[{host}]:{port}" if ":" in host else f"{host}:{port}"
+            checks = f"printf '%s\\n' {shlex.quote('SSH (Client → Repository) · ' + address)}"
         script = rf'''
 set -eu
 printf '%s\n' '=== Borg-Client ==='
@@ -2021,7 +2048,7 @@ exec borg --debug --lock-wait 30 info --json --show-rc --glob-archives {shlex.qu
         return _ssh_argv(
             job.host,
             ["sh", "-c", script],
-            _remote_env(job.repository, verbose_ssh=bool(job.repository.storage_path)),
+            _remote_env(job.repository, host_id=job.host.id, verbose_ssh=bool(job.repository.storage_path)),
         )
     if action not in allowed:
         raise ValueError(f"Unsupported action: {action}")
@@ -2484,7 +2511,8 @@ exit "$bbm_restore_rc"
             "python3", "-S", "-c", RESTORE_PLAN, effective_target, str(strip_components),
             conflict, "1" if dry_run else "0", f"::{archive}", *paths,
         ])
-    env = _remote_env(job.repository, restore=True)
+    device = target_host if target_host is not None else job.host
+    env = _remote_env(job.repository, host_id=device.id, restore=True)
     if repository_ssh_credentials is not None:
         env.pop("BORG_RSH", None)
         env["_BBM_EXTERNAL_SSH_KEY"], env["_BBM_EXTERNAL_KNOWN_HOSTS"] = repository_ssh_credentials
@@ -2498,7 +2526,7 @@ exit "$bbm_restore_rc"
     if not dry_run:
         env["_BBM_RESTORE_RATE"] = "1"
     command = _ssh_argv(
-        target_host if target_host is not None else job.host,
+        device,
         ["sh", "-c", script, "--", effective_target, "1" if dry_run else "0", restore_mode, target_layout],
         env,
         supervised=True,

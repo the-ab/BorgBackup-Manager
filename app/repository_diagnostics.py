@@ -61,6 +61,53 @@ def manager_location_change(repository: Repository) -> dict[str, str | None] | N
     }
 
 
+# Keep the public summary independent of raw SSH text (including usernames,
+# private paths and Borg tracebacks). Match concrete errors before Borg's
+# generic "Connection closed by remote host" consequence.
+_PROBE_ERRORS = (
+    (("host key verification failed", "remote host identification has changed", "host key is known for"),
+     "SSH-Fehler · Hostschlüssel nicht bestätigt",
+     "Den Fingerprint auf einem unabhängigen Weg vergleichen und den hinterlegten Hostschlüssel prüfen."),
+    (("permission denied (publickey", "no more authentication methods", "authentication failed"),
+     "SSH-Fehler · Anmeldung abgelehnt",
+     "Benutzer, öffentlichen Schlüssel und dessen Freigabe am SSH-Ziel prüfen."),
+    (("could not resolve hostname", "temporary failure in name resolution", "name or service not known"),
+     "SSH-Fehler · Name nicht auflösbar",
+     "Hostnamen und DNS auf dem Ausgangsgerät prüfen."),
+    (("network is unreachable", "no route to host", "network unreachable"),
+     "SSH-Fehler · Ziel nicht erreichbar",
+     "Route, Gateway und Firewall zwischen den beteiligten Netzen prüfen."),
+    (("connection refused",),
+     "SSH-Fehler · Verbindung abgelehnt",
+     "Zieladresse, Port und SSH-Dienst prüfen."),
+    (("connection timed out", "operation timed out", "connection timeout", "connect timeout",
+      "timed out during banner exchange", "connection timeout during banner exchange"),
+     "SSH-Fehler · Zeitüberschreitung",
+     "SSH-Adresse, Port, Routing und Firewall vom Ausgangsgerät aus prüfen."),
+)
+_PROBE_LEGS = (
+    "Der Manager konnte die SSH-Verbindung zum Gerät nicht herstellen.",
+    "Das Gerät konnte die SSH-Verbindung zum Repository nicht herstellen.",
+)
+
+
+def probe_diagnosis(text: str) -> dict[str, str] | None:
+    """Recognize the raw failure or its sanitized, persisted summary."""
+    lowered = text.lower()
+    if relocated_from(text):
+        return None
+    for markers, title, action in _PROBE_ERRORS:
+        if title.lower() in lowered or any(marker in lowered for marker in markers):
+            from_device = any(marker in lowered for marker in (
+                "=== repository-verbindung ===", "=== repository-ssh-banner/hostkey ===",
+                "remote: ssh:", _PROBE_LEGS[1].lower(),
+            ))
+            if "=== borg-client ===" in lowered and not from_device and _PROBE_LEGS[0].lower() not in lowered:
+                return None
+            return {"title": title, "detail": _PROBE_LEGS[int(from_device)], "action": action}
+    return None
+
+
 def compact_repository_diagnostic(output: str, error: str, return_code: int) -> tuple[str, str]:
     """Return a concise user message and copyable technical details.
 

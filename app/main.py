@@ -95,7 +95,7 @@ from app.external_repository import (
     public_key_from_private, repository_location_uses_ssh, scan_repository_host_key,
     storage_probe_target_from_location,
 )
-from app.repository_diagnostics import compact_repository_diagnostic, manager_location_change, relocated_from
+from app.repository_diagnostics import compact_repository_diagnostic, manager_location_change, probe_diagnosis, relocated_from
 from app.system_network import sample_manager_network
 from app.header_network import discover_interfaces as discover_header_network_interfaces, sample_interfaces as sample_header_network_interfaces
 from app.system_diagnostics import repository_access_diagnostic
@@ -133,7 +133,7 @@ from app.runner import (
     manager_archive_unmount_command,
     scan_host_key,
 )
-from app.restore_endpoint import BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, RESTORE_ENDPOINT_KEY, SSH_ADDRESSES_KEY
 from app.schemas import (
     ArchiveBulkDeleteIn,
     ArchiveExportIn,
@@ -141,7 +141,7 @@ from app.schemas import (
     ArchiveMountIn,
     ArchiveRenameIn,
     ControllerKeyRotateIn,
-    HostIn,
+    HostSave,
     HostOut,
     EnabledStateIn,
     HostScanIn,
@@ -149,6 +149,7 @@ from app.schemas import (
     HostSshActionOut,
     DEFAULT_CREATE_OPTIONS,
     JobIn,
+    JobSave,
     JobOut,
     BackupScheduleIn,
     BackupScheduleOut,
@@ -350,6 +351,8 @@ def repo_out(
         if not row.storage_path else None
     )
     environment = json.loads(row.extra_env_json or "{}")
+    addresses = environment.pop(SSH_ADDRESSES_KEY, [])
+    device_endpoints = environment.pop(DEVICE_ENDPOINTS_KEY, {})
     backup_endpoint = environment.pop(BACKUP_ENDPOINT_KEY, None)
     restore_endpoint = environment.pop(RESTORE_ENDPOINT_KEY, None)
     remote_path = environment.get("BORG_REMOTE_PATH") or "borg"
@@ -358,6 +361,8 @@ def repo_out(
     )
     return RepositoryOut(
         id=row.id, name=row.name, enabled=bool(row.enabled), location=row.location,
+        external_ssh_addresses=[] if row.storage_path else addresses,
+        external_ssh_endpoints={} if row.storage_path else device_endpoints,
         backup_ssh_endpoint=backup_endpoint if row.storage_path else None,
         restore_ssh_endpoint=restore_endpoint if row.storage_path else None,
         passphrase_env=None, extra_env=environment, borg_server_version=server_version,
@@ -409,6 +414,66 @@ def _managed_endpoints(data, previous: dict | None = None) -> dict[str, str]:
         if value and getattr(data, "managed", True):
             endpoints[key] = value
     return endpoints
+
+
+def _device_endpoints(data, previous: dict | None = None) -> dict:
+    # Preserve both lists on edits by older API clients and when replacing extra_env.
+    settings = previous if previous is not None else {}
+    saved = settings.pop(SSH_ADDRESSES_KEY, [])
+    routes = settings.pop(DEVICE_ENDPOINTS_KEY, {})
+    addresses = data.external_ssh_addresses if "external_ssh_addresses" in data.model_fields_set else saved
+    if data.managed or not repository_location_uses_ssh(data.location or ""):
+        addresses = []
+    if not set(routes.values()).issubset(addresses):
+        raise HTTPException(409, "SSH-Adresse noch in Verwendung. Zuerst die betroffenen Geräte umstellen.")
+    result = {SSH_ADDRESSES_KEY: addresses} if addresses else {}
+    if routes:
+        result[DEVICE_ENDPOINTS_KEY] = routes
+    return result
+
+
+def _guard_repository_routes(db, repo: Repository) -> None:
+    # The address list and all device selections share one JSON value. A key
+    # scan may have yielded since it was read. SQLite ignores SELECT FOR UPDATE,
+    # so use a conditional no-op write to check the snapshot and serialize
+    # subsequent edits until commit, before any changes to the separate vault.
+    result = db.connection().execute(
+        Repository.__table__.update().where(
+            Repository.id == repo.id,
+            Repository.extra_env_json == repo.extra_env_json,
+            Repository.location == repo.location,
+        ).values(extra_env_json=Repository.extra_env_json)
+    )
+    if result.rowcount != 1:
+        raise HTTPException(409, "Repository wurde zwischenzeitlich geändert. Bitte neu laden.")
+
+
+def _assign_device_endpoint(db, repo: Repository, host_id: int, endpoint: str | None) -> None:
+    _guard_repository_routes(db, repo)
+    settings = json.loads(repo.extra_env_json or "{}")
+    routes = settings.get(DEVICE_ENDPOINTS_KEY, {})
+    if endpoint is not None:
+        if (repo.storage_path or not repository_location_uses_ssh(repo.location)
+                or endpoint not in settings.get(SSH_ADDRESSES_KEY, [])):
+            raise HTTPException(409, "SSH-Adresse gehört nicht zum gewählten Repository. Bitte neu laden.")
+        routes[str(host_id)] = endpoint
+    else:
+        routes.pop(str(host_id), None)
+    if routes:
+        settings[DEVICE_ENDPOINTS_KEY] = routes
+    else:
+        settings.pop(DEVICE_ENDPOINTS_KEY, None)
+    repo.extra_env_json = json.dumps(settings)
+
+
+def _assign_host_endpoints(db, host_id: int, choices: dict[str, str | None]) -> None:
+    if not choices:
+        return
+    repos = db.scalars(select(Repository).where(Repository.id.in_([int(key) for key in choices]))).all()
+    if len(repos) != len(choices):
+        raise HTTPException(400, "Unbekanntes Repository für den SSH-Endpunkt.")
+    for repo in repos:
+        _assign_device_endpoint(db, repo, host_id, choices[str(repo.id)])
 
 
 async def prepare_external_repository_credentials(data, existing: Repository | None = None) -> dict[str, str | None]:
@@ -498,6 +563,9 @@ def job_out(
     names = [schedule.name for schedule in (assigned_schedules or [])]
     return JobOut(
         id=row.id, name=row.name, host_id=row.host_id, repository_id=row.repository_id,
+        external_ssh_endpoint=json.loads(row.repository.extra_env_json or "{}").get(
+            DEVICE_ENDPOINTS_KEY, {}
+        ).get(str(row.host_id)) if row.repository else None,
         source_paths=json.loads(row.source_paths_json),
         exclude_patterns=json.loads(row.exclude_patterns_json), archive_template=row.archive_template,
         archive_prefix=row.archive_prefix or f"bbm-{row.id}-",
@@ -2201,11 +2269,13 @@ def list_hosts():
 
 
 @app.post("/api/hosts", response_model=HostOut, status_code=201, dependencies=admin_protected)
-def create_host(data: HostIn):
+def create_host(data: HostSave):
     with SessionLocal() as db:
-        row = Host(**data.model_dump())
+        row = Host(**data.model_dump(exclude={"repository_ssh_endpoints"}))
         db.add(row)
         try:
+            db.flush()
+            _assign_host_endpoints(db, row.id, data.repository_ssh_endpoints)
             db.commit()
         except IntegrityError as exc:
             raise HTTPException(409, "Host name already exists") from exc
@@ -2238,7 +2308,7 @@ def _apply_host_enabled_state(db, row: Host, enabled: bool) -> int:
 
 
 @app.put("/api/hosts/{row_id}", response_model=HostOut, dependencies=admin_protected)
-def update_host(row_id: int, data: HostIn):
+def update_host(row_id: int, data: HostSave):
     with SessionLocal() as db:
         row = db.get(Host, row_id)
         if not row:
@@ -2250,12 +2320,13 @@ def update_host(row_id: int, data: HostIn):
         if (connection_changed or row.host_key != data.host_key) and restore_target_in_use(row_id):
             raise HTTPException(409, "Die SSH-Verbindung eines aktiven Restore-Zielgeräts kann nicht geändert werden.")
         enabled_changed = row.enabled != data.enabled
-        for key, value in data.model_dump(exclude={"enabled"}).items():
+        for key, value in data.model_dump(exclude={"enabled", "repository_ssh_endpoints"}).items():
             setattr(row, key, value)
         _apply_host_enabled_state(db, row, data.enabled)
         if connection_changed:
             row.repository_ready = False
         try:
+            _assign_host_endpoints(db, row.id, data.repository_ssh_endpoints)
             db.commit()
         except IntegrityError as exc:
             raise HTTPException(409, "Host name already exists") from exc
@@ -2301,6 +2372,9 @@ def delete_host(row_id: int):
         if db.scalar(select(func.count()).select_from(Job).where(Job.host_id == row_id)):
             raise HTTPException(409, "Host is still used by jobs")
         db.execute(delete(HostRepositoryAccess).where(HostRepositoryAccess.host_id == row_id))
+        # A future host can reuse this SQLite ID. Never let it inherit a route.
+        for repo in db.scalars(select(Repository).where(Repository.extra_env_json.contains(DEVICE_ENDPOINTS_KEY))):
+            _assign_device_endpoint(db, repo, row_id, None)
         _drop_host_schedule_references(db, row_id)
         db.delete(row)
         db.commit()
@@ -2707,7 +2781,7 @@ async def create_repository(data: RepositoryIn):
             validation_details=None,
             storage_guard_enabled=data.storage_guard_enabled,
             storage_guard_threshold_percent=data.storage_guard_threshold_percent,
-            extra_env_json="{}",
+            extra_env_json=json.dumps(_device_endpoints(data)),
         )
         db.add(row)
         try:
@@ -2724,6 +2798,7 @@ async def create_repository(data: RepositoryIn):
         stored = db.get(Repository, row_id)
         if stored:
             environment = store_repository_environment(row_id, data.extra_env)
+            environment.update(json.loads(stored.extra_env_json))
             environment.update(_managed_endpoints(data))
             stored.extra_env_json = json.dumps(_with_borg_server_version(environment, data.borg_server_version))
             db.commit()
@@ -2790,6 +2865,8 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
                 external_credentials = await prepare_external_repository_credentials(data, None if converting else row)
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
+        if not data.managed:
+            _guard_repository_routes(db, row)
         if converting:
             # The SSH scan can yield while another request queues work or edits this record.
             previous_path = row.storage_path
@@ -2821,6 +2898,7 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         row.storage_guard_threshold_percent = data.storage_guard_threshold_percent
         previous_environment = json.loads(row.extra_env_json or "{}")
         endpoints = _managed_endpoints(data, previous_environment)
+        endpoints.update(_device_endpoints(data, previous_environment))
         environment = (
             store_repository_environment(row_id, data.extra_env)
             if "extra_env" in data.model_fields_set else previous_environment
@@ -3136,12 +3214,14 @@ def list_jobs():
 
 
 @app.post("/api/jobs", response_model=JobOut, status_code=201, dependencies=admin_protected)
-def create_job(data: JobIn):
+def create_job(data: JobSave):
     with SessionLocal() as db:
         host = db.get(Host, data.host_id)
         repository = db.get(Repository, data.repository_id)
         if not host or not repository:
             raise HTTPException(400, "Unknown host or repository")
+        if "external_ssh_endpoint" in data.model_fields_set:
+            _assign_device_endpoint(db, repository, host.id, data.external_ssh_endpoint)
         row = Job(id=allocate_job_id(db)); apply_job(row, data); db.add(row)
         try:
             db.flush()
@@ -3159,7 +3239,7 @@ def create_job(data: JobIn):
 
 
 @app.put("/api/jobs/{row_id}", response_model=JobOut, dependencies=admin_protected)
-def update_job(row_id: int, data: JobIn):
+def update_job(row_id: int, data: JobSave):
     with SessionLocal() as db:
         row = db.get(Job, row_id)
         if not row: raise HTTPException(404, "Job not found")
@@ -3167,6 +3247,8 @@ def update_job(row_id: int, data: JobIn):
         repository = db.get(Repository, data.repository_id)
         if not host or not repository:
             raise HTTPException(400, "Unknown host or repository")
+        if "external_ssh_endpoint" in data.model_fields_set:
+            _assign_device_endpoint(db, repository, host.id, data.external_ssh_endpoint)
         apply_job(row, data)
         try:
             validate_job_schedule_conflicts(db, row)
@@ -4064,7 +4146,9 @@ def run_json(
         warning_summary = parse_borg_warnings(diagnostic_text) or unresolved_warning_summary()
     diagnosis = None
     if row.status in {"failed", "warning"}:
-        diagnosis = warning_diagnosis(warning_summary) or diagnose_run(
+        if row.action == "probe" and row.status == "failed":
+            diagnosis = probe_diagnosis(diagnostic_text)
+        diagnosis = diagnosis or warning_diagnosis(warning_summary) or diagnose_run(
             diagnostic_text, "", manager=row.action not in {"backup", "restore", "probe", "confirm-location"},
         )
     if (

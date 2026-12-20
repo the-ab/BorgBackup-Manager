@@ -1,5 +1,11 @@
 # Release Notes
 
+## v1.5.5 — Multiple SSH addresses for external repositories
+
+- Add alternate addresses for the same SSH server once per repository. Select an address on the device or in a backup job. All jobs for the same device and repository share the selection.
+- Restores use the destination device's selection. Existing installations keep using the original URL by default.
+- Job connection tests identify which SSH connection failed and suggest what to check for common errors.
+
 ## v1.5.4 — Restores beyond 24 hours
 
 - The helper command timeout no longer interrupts long restores, dry runs or extraction for exports. Existing Compose settings can stay in place.
