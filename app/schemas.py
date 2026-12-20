@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from app.restore_endpoint import BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY, parse_managed_endpoint
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, RESTORE_ENDPOINT_KEY, parse_managed_endpoint, ssh_authority
 from app.schedules import normalize_schedule
 
 
@@ -192,7 +192,25 @@ class ManagedEndpointsIn(BaseModel):
         return self
 
 
-class RepositoryIn(ManagedEndpointsIn):
+class RepositoryEndpointsIn(ManagedEndpointsIn):
+    # Object keys in the API are canonical decimal host IDs. An omitted
+    # field preserves settings on older clients, an empty object clears them.
+    external_ssh_endpoints: dict[str, str] = Field(default_factory=dict)
+
+    @model_validator(mode="after")
+    def validate_device_routes(self):
+        if self.external_ssh_endpoints:
+            if self.managed:
+                raise ValueError("Device endpoints require an external SSH repository")
+            ssh_authority(self.location or "")
+            for device, endpoint in self.external_ssh_endpoints.items():
+                if not re.fullmatch(r"[1-9][0-9]{0,18}", device) or int(device) >= 2**63:
+                    raise ValueError("Invalid SSH endpoint device ID")
+                parse_managed_endpoint(endpoint)
+        return self
+
+
+class RepositoryIn(RepositoryEndpointsIn):
     name: str = Field(min_length=1, max_length=100)
     enabled: bool = True
     location: str | None = Field(default=None, max_length=500)
@@ -288,7 +306,7 @@ class RepositoryIn(ManagedEndpointsIn):
         if any("\x00" in value or "\n" in value or "\r" in value for value in values.values()):
             raise ValueError("environment values must be single-line strings")
         reserved = {
-            BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY, "BORG_REPO", "BORG_RSH", "BORG_PASSPHRASE", "BORG_PASSPHRASE_FD",
+            BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, "BORG_REPO", "BORG_RSH", "BORG_PASSPHRASE", "BORG_PASSPHRASE_FD",
             "BORG_PASSCOMMAND", "BORG_KEY_FILE", "BORG_CACHE_DIR", "BORG_SECURITY_DIR",
             "BORG_RELOCATED_REPO_ACCESS_IS_OK", "TZ", "PATH", "HOME", "SHELL", "USER", "LOGNAME",
             "PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
@@ -308,6 +326,7 @@ class RepositoryLocationChange(BaseModel):
 
 class RepositoryOut(BaseModel):
     id: int
+    external_ssh_endpoints: dict[str, str] = Field(default_factory=dict)
     backup_ssh_endpoint: str | None = None
     restore_ssh_endpoint: str | None = None
     name: str
@@ -555,7 +574,7 @@ class RunBulkDeleteIn(BaseModel):
     run_ids: list[Annotated[int, Field(strict=True, gt=0, le=2**63 - 1)]] = Field(min_length=1, max_length=500)
 
 
-class RepositoryUpdate(ManagedEndpointsIn):
+class RepositoryUpdate(RepositoryEndpointsIn):
     convert_to_external: bool = False
     name: str = Field(min_length=1, max_length=100)
     enabled: bool | None = None

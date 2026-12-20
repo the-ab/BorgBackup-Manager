@@ -4,7 +4,7 @@ import json
 import re
 
 from app.models import Repository
-from app.restore_endpoint import BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, RESTORE_ENDPOINT_KEY
 from app.security_store import delete_secret, delete_secret_scope, get_secret, list_secret_names, secret_exists, set_secret
 
 SYSTEM_SCOPE = "system"
@@ -67,7 +67,7 @@ def load_repository_environment(repository: Repository) -> dict[str, str]:
             value = get_secret(scope, name)
             if value is not None:
                 public[name[4:]] = value
-    return {str(key): str(value) for key, value in public.items() if key not in (BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY)}
+    return {str(key): str(value) for key, value in public.items() if key not in (BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY)}
 
 
 

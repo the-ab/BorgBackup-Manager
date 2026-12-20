@@ -133,7 +133,7 @@ from app.runner import (
     manager_archive_unmount_command,
     scan_host_key,
 )
-from app.restore_endpoint import BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, RESTORE_ENDPOINT_KEY
 from app.schemas import (
     ArchiveBulkDeleteIn,
     ArchiveExportIn,
@@ -350,6 +350,7 @@ def repo_out(
         if not row.storage_path else None
     )
     environment = json.loads(row.extra_env_json or "{}")
+    device_endpoints = environment.pop(DEVICE_ENDPOINTS_KEY, {})
     backup_endpoint = environment.pop(BACKUP_ENDPOINT_KEY, None)
     restore_endpoint = environment.pop(RESTORE_ENDPOINT_KEY, None)
     remote_path = environment.get("BORG_REMOTE_PATH") or "borg"
@@ -358,6 +359,7 @@ def repo_out(
     )
     return RepositoryOut(
         id=row.id, name=row.name, enabled=bool(row.enabled), location=row.location,
+        external_ssh_endpoints={} if row.storage_path else device_endpoints,
         backup_ssh_endpoint=backup_endpoint if row.storage_path else None,
         restore_ssh_endpoint=restore_endpoint if row.storage_path else None,
         passphrase_env=None, extra_env=environment, borg_server_version=server_version,
@@ -409,6 +411,19 @@ def _managed_endpoints(data, previous: dict | None = None) -> dict[str, str]:
         if value and getattr(data, "managed", True):
             endpoints[key] = value
     return endpoints
+
+
+def _device_endpoints(db, data, previous: dict | None = None) -> dict:
+    saved = previous.pop(DEVICE_ENDPOINTS_KEY, {}) if previous is not None else {}
+    if data.managed or not repository_location_uses_ssh(data.location or ""):
+        return {}
+    routes = data.external_ssh_endpoints if "external_ssh_endpoints" in data.model_fields_set else saved
+    if not routes:
+        return {}
+    ids = {int(key) for key in routes}
+    if set(db.scalars(select(Host.id).where(Host.id.in_(ids)))) != ids:
+        raise HTTPException(400, "Unbekanntes Gerät für den SSH-Endpunkt. Bitte die Geräteliste neu laden.")
+    return {DEVICE_ENDPOINTS_KEY: routes}
 
 
 async def prepare_external_repository_credentials(data, existing: Repository | None = None) -> dict[str, str | None]:
@@ -2301,6 +2316,14 @@ def delete_host(row_id: int):
         if db.scalar(select(func.count()).select_from(Job).where(Job.host_id == row_id)):
             raise HTTPException(409, "Host is still used by jobs")
         db.execute(delete(HostRepositoryAccess).where(HostRepositoryAccess.host_id == row_id))
+        # A future host can reuse this SQLite ID. Never let it inherit a route.
+        for repo in db.scalars(select(Repository).where(Repository.extra_env_json.contains(DEVICE_ENDPOINTS_KEY))):
+            settings = json.loads(repo.extra_env_json)
+            routes = settings.get(DEVICE_ENDPOINTS_KEY, {})
+            if routes.pop(str(row_id), None) is not None:
+                if not routes:
+                    settings.pop(DEVICE_ENDPOINTS_KEY)
+                repo.extra_env_json = json.dumps(settings)
         _drop_host_schedule_references(db, row_id)
         db.delete(row)
         db.commit()
@@ -2707,7 +2730,7 @@ async def create_repository(data: RepositoryIn):
             validation_details=None,
             storage_guard_enabled=data.storage_guard_enabled,
             storage_guard_threshold_percent=data.storage_guard_threshold_percent,
-            extra_env_json="{}",
+            extra_env_json=json.dumps(_device_endpoints(db, data)),
         )
         db.add(row)
         try:
@@ -2724,6 +2747,7 @@ async def create_repository(data: RepositoryIn):
         stored = db.get(Repository, row_id)
         if stored:
             environment = store_repository_environment(row_id, data.extra_env)
+            environment.update(json.loads(stored.extra_env_json))
             environment.update(_managed_endpoints(data))
             stored.extra_env_json = json.dumps(_with_borg_server_version(environment, data.borg_server_version))
             db.commit()
@@ -2821,6 +2845,7 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         row.storage_guard_threshold_percent = data.storage_guard_threshold_percent
         previous_environment = json.loads(row.extra_env_json or "{}")
         endpoints = _managed_endpoints(data, previous_environment)
+        endpoints.update(_device_endpoints(db, data, previous_environment))
         environment = (
             store_repository_environment(row_id, data.extra_env)
             if "extra_env" in data.model_fields_set else previous_environment
