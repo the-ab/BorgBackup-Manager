@@ -1,5 +1,11 @@
 # Release Notes
 
+## v1.5.5 — Mehrere SSH-Adressen für externe Repositories
+
+- Zusätzliche Adressen desselben SSH-Servers einmal am Repository hinterlegen. Die passende Adresse am Gerät oder im Backup-Job auswählen. Alle Jobs desselben Geräts mit diesem Repository teilen die Auswahl.
+- Bei einer Wiederherstellung gilt die Adresse des Zielgeräts. Bestehende Installationen nutzen weiterhin die ursprüngliche URL, solange keine andere Adresse gewählt wird.
+- Die Verbindungsprüfung im Job zeigt bei typischen SSH-Fehlern die betroffene Verbindung, die Ursache und einen Prüfhinweis an.
+
 ## v1.5.4 — Wiederherstellungen über 24 Stunden
 
 - Das Zeitlimit für Hilfsbefehle beendet lange Wiederherstellungen, Probeläufe und das Entpacken für Exporte nicht mehr. Die bestehende Compose-Konfiguration kann bleiben.

@@ -1,4 +1,4 @@
-# BorgBackup Manager 1.5.4
+# BorgBackup Manager 1.5.5
 
 Each release pairs an update ZIP with a prebuilt GHCR image from the same commit.
 
@@ -19,7 +19,7 @@ German documentation is available in [`README.de.md`](README.de.md). Installatio
 - Managed-repository service: integrated OpenSSH with restricted `borg serve`
 - Persistent application data: `/docker_data/borgbackup-manager/data` by default
 - Persistent managed repositories: `/docker_data/borgbackup-manager/repositories` by default
-- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.5.4`
+- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.5.5`
 - Local source build: `borgbackup-manager:latest`
 - Default timezone: `Europe/Berlin`
 - Container name: `borgbackup-manager`
@@ -42,7 +42,7 @@ BorgBackup-Manager/
 Only the ZIP filename contains the version, for example:
 
 ```text
-BorgBackup-Manager-1.5.4.zip
+BorgBackup-Manager-1.5.5.zip
 ```
 
 The documentation naming convention is:
@@ -223,6 +223,12 @@ Authorize the manager's public SSH key on the server and compare the fingerprint
 ### External repositories
 
 External repositories are addressed by a Borg repository URL. The manager supports SSH host-key verification, repository passphrases, keyfiles and additional safe environment settings. Dangerous process-control variables such as `PATH`, `HOME`, `PYTHONPATH`, `LD_PRELOAD` and `SSH_AUTH_SOCK` are rejected.
+
+In **Repositories → Edit**, enter one additional address of the same SSH server per line, for example **nas.lan**, **nas.lan:2222** or **[2001:db8::8]:2222**. Omitting the port uses the port in the repository URL, normally 22.
+
+Choose an address when editing the **device**, or select a device and repository in a **backup job** and choose the address there. All jobs for this device and repository share that choice. Restores use the destination device's selection. **Default** uses the repository URL. Reassign all devices using an address before removing it.
+
+The manager continues to use the original URL. The username, path, Borg location and verified SSH host key stay the same. BBM never switches to another address automatically. The job connection test distinguishes manager-to-device errors from device-to-repository errors. Actual Borg location changes still require separate confirmation.
 
 When switching from an NFS mount to SSH, Borg can recognize the same repository ID at a new location. The manager and backup devices remember locations separately. If Borg reports `was previously located at`, run **Repositories → Test connection**. After that test fails, select **Confirm location for manager** as an administrator. Verify the previous path, new target and SSH fingerprint. Only approve an intentional move of the same repository. The manager repeats the test once without requiring a backup job.
 
@@ -462,7 +468,7 @@ Two separate deployment paths are provided.
 
 ```bash
 cd /opt
-unzip /path/BorgBackup-Manager-1.5.4.zip
+unzip /path/BorgBackup-Manager-1.5.5.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh recovery.sh restore-backup.sh
 bash install.sh
@@ -510,7 +516,7 @@ docker compose up -d
 
 `/data/exports` remains reserved for temporary TAR.GZ downloads; real mounts are kept separately below `/archive-mounts` and propagated to the host path.
 
-The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.5.4` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
+The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.5.5` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
 
 Default endpoints and paths:
 
@@ -520,23 +526,23 @@ Repository SSH:  SERVER:2222
 Data:            /docker_data/borgbackup-manager/data
 Repositories:    /docker_data/borgbackup-manager/repositories
 Local build:     borgbackup-manager:latest
-GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.5.4
+GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.5.5
 Container:       borgbackup-manager
 ```
 
 ## Update
 
-BorgBackup Manager v1.5.4 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
+BorgBackup Manager v1.5.5 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
 
 Before updating from v1.3.5, create and verify a fresh encrypted manager backup, verify the release ZIP and SHA-256 file, then run the normal updater. A separate database cleanup or manual table removal is not required for a normally running v1.3.5 installation:
 
 ```bash
 bash update.sh \
-  --file updates/BorgBackup-Manager-1.5.4.zip \
+  --file updates/BorgBackup-Manager-1.5.5.zip \
   --sha256 <SHA-256>
 ```
 
-An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.5.4 installation and restore a supported manager backup created by v1.3.5 or newer. v1.5.4 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
+An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.5.5 installation and restore a supported manager backup created by v1.3.5 or newer. v1.5.5 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
 
 ## Recovery
 
