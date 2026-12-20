@@ -432,7 +432,24 @@ def _device_endpoints(data, previous: dict | None = None) -> dict:
     return result
 
 
-def _assign_device_endpoint(repo: Repository, host_id: int, endpoint: str | None) -> None:
+def _guard_repository_routes(db, repo: Repository) -> None:
+    # The address list and all device selections share one JSON value. A key
+    # scan may have yielded since it was read. SQLite ignores SELECT FOR UPDATE,
+    # so use a conditional no-op write to check the snapshot and serialize
+    # subsequent edits until commit, before any changes to the separate vault.
+    result = db.connection().execute(
+        Repository.__table__.update().where(
+            Repository.id == repo.id,
+            Repository.extra_env_json == repo.extra_env_json,
+            Repository.location == repo.location,
+        ).values(extra_env_json=Repository.extra_env_json)
+    )
+    if result.rowcount != 1:
+        raise HTTPException(409, "Repository wurde zwischenzeitlich geändert. Bitte neu laden.")
+
+
+def _assign_device_endpoint(db, repo: Repository, host_id: int, endpoint: str | None) -> None:
+    _guard_repository_routes(db, repo)
     settings = json.loads(repo.extra_env_json or "{}")
     routes = settings.get(DEVICE_ENDPOINTS_KEY, {})
     if endpoint is not None:
@@ -456,7 +473,7 @@ def _assign_host_endpoints(db, host_id: int, choices: dict[str, str | None]) -> 
     if len(repos) != len(choices):
         raise HTTPException(400, "Unbekanntes Repository für den SSH-Endpunkt.")
     for repo in repos:
-        _assign_device_endpoint(repo, host_id, choices[str(repo.id)])
+        _assign_device_endpoint(db, repo, host_id, choices[str(repo.id)])
 
 
 async def prepare_external_repository_credentials(data, existing: Repository | None = None) -> dict[str, str | None]:
@@ -2306,10 +2323,10 @@ def update_host(row_id: int, data: HostSave):
         for key, value in data.model_dump(exclude={"enabled", "repository_ssh_endpoints"}).items():
             setattr(row, key, value)
         _apply_host_enabled_state(db, row, data.enabled)
-        _assign_host_endpoints(db, row.id, data.repository_ssh_endpoints)
         if connection_changed:
             row.repository_ready = False
         try:
+            _assign_host_endpoints(db, row.id, data.repository_ssh_endpoints)
             db.commit()
         except IntegrityError as exc:
             raise HTTPException(409, "Host name already exists") from exc
@@ -2357,7 +2374,7 @@ def delete_host(row_id: int):
         db.execute(delete(HostRepositoryAccess).where(HostRepositoryAccess.host_id == row_id))
         # A future host can reuse this SQLite ID. Never let it inherit a route.
         for repo in db.scalars(select(Repository).where(Repository.extra_env_json.contains(DEVICE_ENDPOINTS_KEY))):
-            _assign_device_endpoint(repo, row_id, None)
+            _assign_device_endpoint(db, repo, row_id, None)
         _drop_host_schedule_references(db, row_id)
         db.delete(row)
         db.commit()
@@ -2848,6 +2865,8 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
                 external_credentials = await prepare_external_repository_credentials(data, None if converting else row)
             except ValueError as exc:
                 raise HTTPException(400, str(exc)) from exc
+        if not data.managed:
+            _guard_repository_routes(db, row)
         if converting:
             # The SSH scan can yield while another request queues work or edits this record.
             previous_path = row.storage_path
@@ -3202,7 +3221,7 @@ def create_job(data: JobSave):
         if not host or not repository:
             raise HTTPException(400, "Unknown host or repository")
         if "external_ssh_endpoint" in data.model_fields_set:
-            _assign_device_endpoint(repository, host.id, data.external_ssh_endpoint)
+            _assign_device_endpoint(db, repository, host.id, data.external_ssh_endpoint)
         row = Job(id=allocate_job_id(db)); apply_job(row, data); db.add(row)
         try:
             db.flush()
@@ -3229,7 +3248,7 @@ def update_job(row_id: int, data: JobSave):
         if not host or not repository:
             raise HTTPException(400, "Unknown host or repository")
         if "external_ssh_endpoint" in data.model_fields_set:
-            _assign_device_endpoint(repository, host.id, data.external_ssh_endpoint)
+            _assign_device_endpoint(db, repository, host.id, data.external_ssh_endpoint)
         apply_job(row, data)
         try:
             validate_job_schedule_conflicts(db, row)

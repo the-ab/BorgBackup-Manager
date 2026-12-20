@@ -97,6 +97,42 @@ def test_device_choices_round_trip_across_editors_and_jobs(api):
     assert routes() == {}
 
 
+def test_concurrent_device_choice_survives_repository_key_scan(api, monkeypatch):
+    fields, rid = create_repo(api)
+    hid = api.post("/api/hosts", json=device_fields()).json()["id"]
+    prepare = main.prepare_external_repository_credentials
+
+    async def concurrent_save(data, existing):
+        credentials = await prepare(data, existing)
+        with SessionLocal() as db:
+            main._assign_host_endpoints(db, hid, {str(rid): "nas.lan"})
+            db.commit()
+        return credentials
+
+    monkeypatch.setattr(main, "prepare_external_repository_credentials", concurrent_save)
+    response = api.put(f"/api/repositories/{rid}", json={**fields, "external_ssh_addresses": []})
+    assert response.status_code == 409 and "neu laden" in response.json()["detail"]
+    repo = next(r for r in api.get("/api/repositories").json() if r["id"] == rid)
+    assert repo["external_ssh_endpoints"] == {str(hid): "nas.lan"}
+    assert "nas.lan" in repo["external_ssh_addresses"]
+
+
+def test_stale_job_route_cannot_overwrite_another_device(api):
+    from fastapi import HTTPException
+
+    _, rid = create_repo(api)
+    first, second = [api.post("/api/hosts", json=device_fields()).json()["id"] for _ in range(2)]
+    with SessionLocal() as stale, SessionLocal() as fresh:
+        repo = stale.get(Repository, rid)
+        main._assign_host_endpoints(fresh, first, {str(rid): "nas.lan"})
+        fresh.commit()
+        with pytest.raises(HTTPException) as error:
+            main._assign_device_endpoint(stale, repo, second, "[2001:db8::1]:2200")
+        assert error.value.status_code == 409
+    updated = next(r for r in api.get("/api/repositories").json() if r["id"] == rid)
+    assert updated["external_ssh_endpoints"] == {str(first): "nas.lan"}
+
+
 def test_invalid_or_stale_route_rolls_back_host_save(api):
     _, rid = create_repo(api)
     for choices, expected in (({str(rid): "other.example"}, 409), ({"99999999": "nas.lan"}, 400),
