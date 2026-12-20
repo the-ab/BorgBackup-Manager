@@ -426,6 +426,37 @@ async function api(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 
+// Only trusted interaction signals activity. View refreshes, focus changes
+// and background timers never send an independent keepalive.
+let lastActivitySent = -Infinity;
+let activityTimer = null;
+function reportActivity() {
+  activityTimer = null;
+  if (!state.currentUser) return;
+  lastActivitySent = performance.now();
+  // Normal 401 handling signs out an expired session. A transient network
+  // failure can be retried on the next interaction.
+  api('/auth/activity', {method: 'POST'}).catch(() => { lastActivitySent = -Infinity; });
+}
+
+function onUserActivity(event) {
+  if (!event.isTrusted || !state.currentUser || document.hidden) return;
+  const wait = 3000 - (performance.now() - lastActivitySent);
+  if (activityTimer !== null) clearTimeout(activityTimer);
+  if (wait <= 0) reportActivity();
+  else {
+    const due = performance.now() + wait;
+    activityTimer = setTimeout(() => {
+      activityTimer = null;
+      // Do not count an old interaction after suspension of this tab.
+      if (performance.now() - due < 1000) reportActivity();
+    }, wait);
+  }
+}
+for (const type of ['pointerdown', 'click', 'keydown', 'input', 'change', 'wheel', 'touchstart']) {
+  document.addEventListener(type, onUserActivity, {capture: true, passive: true});
+}
+
 let loginInProgress = false;
 
 async function verifyBrowserSession() {
@@ -5464,6 +5495,9 @@ applyTheme(document.documentElement.dataset.theme || 'light', false);
 window.BBMI18n?.setLanguage?.(currentLanguage(), false);
 
 async function logout(callServer = true) {
+  clearTimeout(activityTimer);
+  activityTimer = null;
+  lastActivitySent = -Infinity;
   resetDepartingView(null);
   closeArchiveBrowser();
   stopViewRefresh();

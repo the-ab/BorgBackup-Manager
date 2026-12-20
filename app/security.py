@@ -32,17 +32,19 @@ def _session_from_request(
     request: Request,
     authorization: str | None,
     session_cookie: str | None,
-    *, allow_forced_password_change: bool,
+    *, allow_forced_password_change: bool, touch: bool = False,
 ) -> AuthUser:
     if authorization and authorization.startswith("BBM-Reload "):
-        user = get_session_user_by_reload_token(authorization[len("BBM-Reload "):], request.headers.get("user-agent"))
+        user = get_session_user_by_reload_token(
+            authorization[len("BBM-Reload "):], request.headers.get("user-agent"), touch=touch,
+        )
         if user is not None:
             if user.must_change_password and not allow_forced_password_change:
                 raise HTTPException(status_code=403, detail="Password change required")
             return user
     user = None
     for candidate in session_cookie_values(request, session_cookie):
-        user = get_session_user(candidate)
+        user = get_session_user(candidate, touch=touch)
         if user is not None:
             break
     if user is None:
@@ -50,6 +52,18 @@ def _session_from_request(
     if user.must_change_password and not allow_forced_password_change:
         raise HTTPException(status_code=403, detail="Password change required")
     return user
+
+
+def record_user_activity(
+    request: Request,
+    authorization: str | None = Header(default=None),
+    session_cookie: str | None = Cookie(default=None, alias=SESSION_COOKIE_NAME),
+) -> AuthUser:
+    # Only the protected activity POST advances the idle clock. Automatic GETs
+    # (including cookie-only polling) must not keep an unattended tab alive.
+    return _session_from_request(
+        request, authorization, session_cookie, allow_forced_password_change=True, touch=True,
+    )
 
 
 def require_authenticated_user(

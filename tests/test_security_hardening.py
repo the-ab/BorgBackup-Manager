@@ -394,3 +394,49 @@ def test_session_touch_uses_separate_conditional_best_effort_write():
     assert 'connection.execute("UPDATE sessions SET last_seen_at' not in helper
     assert "WHERE id=? AND last_seen_at=?" in source
     assert "timeout_seconds=0.5" in source
+
+
+@pytest.mark.parametrize("mode", ["cookie", "reload", "both"])
+@pytest.mark.parametrize("absolute", [True, False])
+def test_browser_activity_extends_idle_only(monkeypatch, tmp_path, mode, absolute):
+    database = _isolated_security_store(monkeypatch, tmp_path)
+    monkeypatch.setattr(security_store, "_effective_session_idle_timeout_seconds", lambda: 60)
+    start = datetime.now(timezone.utc)
+    now = start
+    monkeypatch.setattr(security_store, "_utcnow", lambda: now)
+    user = security_store.authenticate_user("admin", "Security-Test-Password-2026!")
+    token = security_store.create_session(user, 300 if absolute else 3600)
+    reload_token = security_store.create_session_reload_token(token, 3600, "testclient")
+    headers = dict(BROWSER)
+    if mode != "cookie":
+        headers["Authorization"] = "BBM-Reload " + reload_token
+    with TestClient(app, base_url="https://testserver") as client:
+        if mode != "reload":
+            client.cookies.set(main_module.SESSION_COOKIE_NAME, token)
+        assert client.post("/api/auth/activity", headers={}).status_code == 403
+        for seconds in range(50, 300 if absolute else 101, 50):
+            now = start + timedelta(seconds=seconds)
+            assert client.post("/api/auth/activity", headers=headers).status_code == 204
+            with sqlite3.connect(database) as db:
+                seen = db.execute("SELECT last_seen_at FROM sessions").fetchone()[0]
+                assert datetime.fromisoformat(seen) == now
+        for seconds in ([270, 299] if absolute else [125, 159]):
+            now = start + timedelta(seconds=seconds)
+            assert client.get("/api/auth/status", headers=headers).status_code == 200
+            assert client.get("/api/hosts", headers=headers).status_code == 200
+        now = start + timedelta(seconds=301 if absolute else 161)
+        assert client.post("/api/auth/activity", headers=headers).status_code == 401
+        assert client.get("/api/auth/status", headers=headers).status_code == 401
+
+
+def test_wrong_browser_cannot_refresh_idle(monkeypatch, tmp_path):
+    database = _isolated_security_store(monkeypatch, tmp_path)
+    monkeypatch.setattr(security_store, "_effective_session_idle_timeout_seconds", lambda: 60)
+    user = security_store.authenticate_user("admin", "Security-Test-Password-2026!")
+    token = security_store.create_session(user, 3600)
+    reload_token = security_store.create_session_reload_token(token, 3600, "original")
+    with sqlite3.connect(database) as db:
+        initial = db.execute("SELECT last_seen_at FROM sessions").fetchone()[0]
+    assert security_store.get_session_user_by_reload_token(reload_token, "other", touch=True) is None
+    with sqlite3.connect(database) as db:
+        assert db.execute("SELECT last_seen_at FROM sessions").fetchone()[0] == initial

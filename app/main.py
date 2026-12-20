@@ -213,7 +213,7 @@ from app.vault import (
     delete_repository_secrets, get_repository_secret, repository_secret_exists,
     set_repository_secret, store_repository_environment,
 )
-from app.security import require_authenticated_user, require_token, session_cookie_values
+from app.security import record_user_activity, require_authenticated_user, require_token, session_cookie_values
 from app.request_security import (
     client_address,
     origin_matches_request,
@@ -1413,6 +1413,11 @@ def auth_logout(
     return {"status": "logged-out"}
 
 
+@app.post("/api/auth/activity", status_code=204, dependencies=[Depends(record_user_activity)])
+def auth_activity() -> Response:
+    return Response(status_code=204)
+
+
 @app.get("/api/auth/status")
 def auth_status(
     request: Request,
@@ -1424,7 +1429,7 @@ def auth_status(
     user = None
     valid_token = None
     for token in values:
-        candidate = get_session_user(token)
+        candidate = get_session_user(token, touch=False)
         if candidate is not None:
             user = candidate
             valid_token = token
