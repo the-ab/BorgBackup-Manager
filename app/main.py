@@ -2731,13 +2731,17 @@ async def refresh_size(repository_id: int) -> dict:
         raise HTTPException(400, str(exc)) from exc
     if not managed:
         filesystem_size = await external_directory_size(repository)
-    stored = store_repository_statistics(
-        repository_id,
-        filesystem_size=filesystem_size,
-        original_size=statistics.get("original_size"),
-        compressed_size=statistics.get("compressed_size"),
-        deduplicated_size=statistics.get("deduplicated_size"),
-    )
+    try:
+        stored = store_repository_statistics(
+            repository_id,
+            expected_repository=repository if not managed else None,
+            filesystem_size=filesystem_size,
+            original_size=statistics.get("original_size"),
+            compressed_size=statistics.get("compressed_size"),
+            deduplicated_size=statistics.get("deduplicated_size"),
+        )
+    except (ValueError, LookupError) as exc:
+        raise HTTPException(409, str(exc)) from exc
     return {
         "repository_id": repository_id,
         "size_bytes": stored["size_bytes"],

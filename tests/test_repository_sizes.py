@@ -196,3 +196,20 @@ def test_directory_size_cache_distinguishes_stale_and_replaced_repository(monkey
     assert sizes.directory_measurement(row)[0] is None
     sizes.discard_directory_size(row.id)
     assert not list(tmp_path.iterdir())
+
+
+def test_external_measurement_discarded_after_endpoint_change(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    from app import repository_sizes as sizes
+    from app.models import Repository
+
+    before = Repository(id=23, location="ssh://backup@nas/one")
+    after = Repository(id=23, location="ssh://backup@nas/two")
+    db = Mock()
+    db.get.return_value = after
+    monkeypatch.setattr(sizes, "SessionLocal", lambda: nullcontext(db))
+    with pytest.raises(ValueError, match="geändert"):
+        sizes.store_repository_statistics(23, expected_repository=before, filesystem_size=123)
+    db.commit.assert_not_called()
+    assert after.size_checked_at is None

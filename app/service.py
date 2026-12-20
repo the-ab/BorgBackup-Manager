@@ -1400,6 +1400,7 @@ async def refresh_repository_statistics(repository_id: int) -> dict[str, int | N
         filesystem_size = await external_directory_size(repository)
     stored = store_repository_statistics(
         repository_id,
+        expected_repository=repository if not managed else None,
         filesystem_size=filesystem_size,
         original_size=statistics.get("original_size"),
         compressed_size=statistics.get("compressed_size"),

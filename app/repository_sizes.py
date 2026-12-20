@@ -93,6 +93,7 @@ def repository_statistics_from_borg_info(output: str) -> dict[str, int | None]:
 def store_repository_statistics(
     repository_id: int,
     *,
+    expected_repository: Repository | None = None,
     filesystem_size: int | None = None,
     original_size: int | None = None,
     compressed_size: int | None = None,
@@ -102,6 +103,9 @@ def store_repository_statistics(
         repository = db.get(Repository, repository_id)
         if not repository:
             raise LookupError("Repository not found")
+        # An SSH probe can outlive a change of endpoint in another tab.
+        if expected_repository is not None and _identity(expected_repository) != _identity(repository):
+            raise ValueError("Repository wurde während der Größenmessung geändert. Bitte erneut messen.")
         repository.original_size_bytes = None if original_size is None else max(0, int(original_size))
         repository.compressed_size_bytes = None if compressed_size is None else max(0, int(compressed_size))
         repository.deduplicated_size_bytes = None if deduplicated_size is None else max(0, int(deduplicated_size))
