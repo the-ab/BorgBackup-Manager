@@ -7,6 +7,7 @@ from urllib.parse import urlsplit
 
 # Keep this non-secret setting in the repository's existing JSON field. It
 # must never become part of the environment passed to Borg or SSH.
+SSH_ADDRESSES_KEY = "BBM_EXTERNAL_SSH_ADDRESSES"
 DEVICE_ENDPOINTS_KEY = "BBM_EXTERNAL_SSH_ENDPOINTS"
 BACKUP_ENDPOINT_KEY = "BBM_BACKUP_SSH_ENDPOINT"
 RESTORE_ENDPOINT_KEY = "BBM_RESTORE_SSH_ENDPOINT"

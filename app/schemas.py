@@ -7,7 +7,7 @@ from typing import Annotated, Any, Literal
 
 from pydantic import BaseModel, ConfigDict, Field, SecretStr, field_validator, model_validator
 
-from app.restore_endpoint import BACKUP_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, RESTORE_ENDPOINT_KEY, parse_managed_endpoint, ssh_authority
+from app.restore_endpoint import BACKUP_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, RESTORE_ENDPOINT_KEY, SSH_ADDRESSES_KEY, parse_managed_endpoint, ssh_authority
 from app.schedules import normalize_schedule
 
 
@@ -119,6 +119,19 @@ class HostIn(BaseModel):
         return value.strip()
 
 
+class HostSave(HostIn):
+    # Sparse updates by repository ID. Null selects the repository default.
+    repository_ssh_endpoints: dict[str, str | None] = Field(default_factory=dict)
+
+    @field_validator("repository_ssh_endpoints")
+    @classmethod
+    def validate_choices(cls, values):
+        for key in values:
+            if not re.fullmatch(r"[1-9][0-9]{0,18}", key) or int(key) >= 2**63:
+                raise ValueError("Invalid repository ID")
+        return values
+
+
 class HostOut(HostIn, ORMModel):
     id: int
     repository_ready: bool = False
@@ -193,20 +206,21 @@ class ManagedEndpointsIn(BaseModel):
 
 
 class RepositoryEndpointsIn(ManagedEndpointsIn):
-    # Object keys in the API are canonical decimal host IDs. An omitted
-    # field preserves settings on older clients, an empty object clears them.
-    external_ssh_endpoints: dict[str, str] = Field(default_factory=dict)
+    external_ssh_addresses: list[str] = Field(default_factory=list, max_length=128)
 
     @model_validator(mode="after")
     def validate_device_routes(self):
-        if self.external_ssh_endpoints:
+        if self.external_ssh_addresses:
             if self.managed:
                 raise ValueError("Device endpoints require an external SSH repository")
-            ssh_authority(self.location or "")
-            for device, endpoint in self.external_ssh_endpoints.items():
-                if not re.fullmatch(r"[1-9][0-9]{0,18}", device) or int(device) >= 2**63:
-                    raise ValueError("Invalid SSH endpoint device ID")
-                parse_managed_endpoint(endpoint)
+            _, default_port = ssh_authority(self.location or "")
+            seen = set()
+            for endpoint in self.external_ssh_addresses:
+                host, port = parse_managed_endpoint(endpoint)
+                identity = (host.lower(), port or default_port)
+                if identity in seen:
+                    raise ValueError("Doppelte SSH-Adresse für das Repository.")
+                seen.add(identity)
         return self
 
 
@@ -306,7 +320,7 @@ class RepositoryIn(RepositoryEndpointsIn):
         if any("\x00" in value or "\n" in value or "\r" in value for value in values.values()):
             raise ValueError("environment values must be single-line strings")
         reserved = {
-            BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, "BORG_REPO", "BORG_RSH", "BORG_PASSPHRASE", "BORG_PASSPHRASE_FD",
+            BACKUP_ENDPOINT_KEY, RESTORE_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, SSH_ADDRESSES_KEY, "BORG_REPO", "BORG_RSH", "BORG_PASSPHRASE", "BORG_PASSPHRASE_FD",
             "BORG_PASSCOMMAND", "BORG_KEY_FILE", "BORG_CACHE_DIR", "BORG_SECURITY_DIR",
             "BORG_RELOCATED_REPO_ACCESS_IS_OK", "TZ", "PATH", "HOME", "SHELL", "USER", "LOGNAME",
             "PYTHONPATH", "PYTHONHOME", "LD_PRELOAD", "LD_LIBRARY_PATH", "DYLD_INSERT_LIBRARIES",
@@ -326,6 +340,7 @@ class RepositoryLocationChange(BaseModel):
 
 class RepositoryOut(BaseModel):
     id: int
+    external_ssh_addresses: list[str] = Field(default_factory=list)
     external_ssh_endpoints: dict[str, str] = Field(default_factory=dict)
     backup_ssh_endpoint: str | None = None
     restore_ssh_endpoint: str | None = None
@@ -758,7 +773,12 @@ class JobIn(BaseModel):
         return self
 
 
+class JobSave(JobIn):
+    external_ssh_endpoint: str | None = None
+
+
 class JobOut(JobIn):
+    external_ssh_endpoint: str | None = None
     id: int
     repository_enabled: bool = True
     archive_prefix: str
