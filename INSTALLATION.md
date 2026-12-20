@@ -1,5 +1,9 @@
 # Installation and Operations — BorgBackup Manager 1.5.6
 
+**Updating to 1.5.6**
+
+Reload the web UI once in open tabs after updating. Existing installations need no new Compose variables for these changes. For external repositories, File system reports the sum of logical file sizes in the repository, skipping symbolic links. Measuring it during a size refresh requires Python 3 and SSH command access. Borg statistics remain available on restricted accounts. BBM flags old readings or indicates that no value is available. The scan has a 25-second limit. Keep existing SSH restrictions in place.
+
 German instructions are available in [`INSTALLATION.de.md`](INSTALLATION.de.md).
 
 ## 1. Manager host requirements

@@ -1,5 +1,9 @@
 # Installation und Betrieb – BorgBackup Manager 1.5.6
 
+**Update auf 1.5.6**
+
+Nach dem Update die WebUI in offenen Tabs einmal neu laden. Bestehende Installationen brauchen für diese Änderungen keine neuen Compose-Variablen. „Dateisystem“ zeigt bei externen Repositories die Summe der logischen Dateigrößen im Repository ohne symbolische Links. Die Messung beim Aktualisieren der Größe benötigt Python 3 und die Erlaubnis, Befehle über SSH auszuführen. Bei eingeschränkten Zugängen bleiben Borg-Statistiken verfügbar. BBM kennzeichnet alte Messwerte oder zeigt „nicht ermittelbar“ an. Die Messung endet nach 25 Sekunden. Für diese Anzeige keine SSH-Beschränkungen aufheben.
+
 Die englische Standardanleitung befindet sich in `INSTALLATION.md`. Diese Datei ist die deutsche Ausgabe gemäß der einheitlichen `.de.md`-Namenskonvention.
 
 ## 1. Voraussetzungen des Manager-Hosts

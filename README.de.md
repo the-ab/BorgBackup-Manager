@@ -1,5 +1,9 @@
 # BorgBackup Manager 1.5.6
 
+**Update auf 1.5.6**
+
+Die Repository-Auswahl in Backup-Jobs zeigt die ID neben dem Namen. In der Jobübersicht und im Dashboard stehen Job- und Repository-ID jeweils unter dem Namen. Navigation und Eingaben setzen die Inaktivitätsfrist auch im bereits geöffneten Tab zurück. Automatische Abfragen verlängern die Sitzung nicht. Die absolute Sitzungsdauer gilt weiterhin. Nach dem Update die WebUI in offenen Tabs einmal neu laden. Bestehende Installationen brauchen für diese Änderungen keine neuen Compose-Variablen.
+
 Bei jeder Veröffentlichung stammen Update-ZIP und vorgefertigtes GHCR-Image aus demselben Commit.
 
 BorgBackup Manager ist eine zentrale Webverwaltung für BorgBackup-1.x-Clients. Der Manager erstellt und plant Backup-Jobs, verwaltet Repositories und Archive, führt Prüfungen aus und steuert Wiederherstellungen. Auf den Quellgeräten ist kein eigenes Backup-Skript und kein lokaler Cronjob erforderlich.

@@ -1,5 +1,9 @@
 # BorgBackup Manager — `.env` for the GHCR deployment
 
+**Updating to 1.5.6**
+
+Reload the web UI once in open tabs after updating. Existing installations need no new Compose variables for these changes.
+
 Version v1.5.6 is published as an update ZIP and a prebuilt GHCR image from the same release commit.
 
 This guide documents the `.env` configuration used together with the `compose.yaml` in this directory for a standalone deployment from the published container image.

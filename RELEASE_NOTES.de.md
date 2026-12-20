@@ -1,9 +1,16 @@
 # Release Notes
 
-## v1.5.6 — Repository-ID im SSH-Schlüsselkommentar
+## v1.5.6 — Repository- und Job-IDs, Speicherhinweise und aktive Sitzungen
 
 - Beim Anzeigen und Kopieren des öffentlichen Manager-Schlüssels ersetzt die Repository-ID den Platzhalter in `bbm-repository-new`. Das gilt auch für bestehende und von „Verwaltet“ auf „Extern“ umgestellte Repositories.
 - Schlüssel und Fingerabdruck bleiben gleich. Auf dem SSH-Server ist keine Änderung nötig.
+- Die Repository-Auswahl in Backup-Jobs zeigt die ID neben dem Namen. In der Jobübersicht und im Dashboard stehen Job- und Repository-ID jeweils unter dem Namen.
+- Unter „Geräte“ sind verwaltete und externe Repository-Zugänge mit ihren IDs getrennt aufgeführt. Mehrere Jobs mit demselben Repository ergeben einen Eintrag. Eine Zuordnung sagt nichts über die Erreichbarkeit aus.
+- Bei Exit-Code 137 bleibt der Code auch nach einer Warnung sichtbar. Protokoll und Fehlermail weisen auf möglichen RAM-Mangel hin. Prüfe RAM, Swap und OOM-Meldungen im Kernelprotokoll des ausführenden Geräts.
+- „Dateisystem“ zeigt bei externen Repositories die Summe der logischen Dateigrößen im Repository ohne symbolische Links. Die Messung beim Aktualisieren der Größe benötigt Python 3 und die Erlaubnis, Befehle über SSH auszuführen. Bei eingeschränkten Zugängen bleiben Borg-Statistiken verfügbar. BBM kennzeichnet alte Messwerte oder zeigt „nicht ermittelbar“ an.
+- Navigation und Eingaben setzen die Inaktivitätsfrist auch im bereits geöffneten Tab zurück. Automatische Abfragen verlängern die Sitzung nicht. Die absolute Sitzungsdauer gilt weiterhin.
+
+Nach dem Update die WebUI in offenen Tabs einmal neu laden. Bestehende Installationen brauchen für diese Änderungen keine neuen Compose-Variablen.
 
 ## v1.5.5 — Mehrere SSH-Adressen für externe Repositories
 

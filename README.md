@@ -1,5 +1,9 @@
 # BorgBackup Manager 1.5.6
 
+**Updating to 1.5.6**
+
+The backup job editor shows repository IDs next to names. The job overview and dashboard show both job and repository IDs below the corresponding names. Navigation and input reset the idle timer in an open tab. Automatic polling does not extend the session. The absolute session lifetime still applies. Reload the web UI once in open tabs after updating. Existing installations need no new Compose variables for these changes.
+
 Each release pairs an update ZIP with a prebuilt GHCR image from the same commit.
 
 BorgBackup Manager is a self-hosted web interface for centrally operating BorgBackup 1.x across multiple Linux devices. It manages devices, repositories, backup jobs, schedules, archives, restores, execution history, notifications, users and encrypted manager backups. Source devices do not need their own backup scripts or local cron jobs.

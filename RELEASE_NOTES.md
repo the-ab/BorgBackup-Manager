@@ -1,9 +1,16 @@
 # Release Notes
 
-## v1.5.6 — Repository ID in SSH key comments
+## v1.5.6 — Repository and job IDs, memory diagnostics and active sessions
 
 - The manager now shows and copies its public SSH key with the repository ID in place of the `new` placeholder. This also applies to existing repositories and those converted from managed to external.
 - The key and its fingerprint stay the same. No changes are needed on the SSH server.
+- The backup job editor shows repository IDs next to names. The job overview and dashboard show both job and repository IDs below the corresponding names.
+- Devices list managed and external repository assignments separately, with one entry per repository ID even when several jobs use it. Assignment alone does not confirm connectivity.
+- Exit code 137 stays visible even after an earlier warning. The log and failure email flag possible memory pressure. Check RAM, swap and the kernel log for OOM events on the device running the command.
+- For external repositories, File system reports the sum of logical file sizes in the repository, skipping symbolic links. Measuring it during a size refresh requires Python 3 and SSH command access. Borg statistics remain available on restricted accounts. BBM flags old readings or indicates that no value is available.
+- Navigation and input reset the idle timer in an open tab. Automatic polling does not extend the session. The absolute session lifetime still applies.
+
+Reload the web UI once in open tabs after updating. Existing installations need no new Compose variables for these changes.
 
 ## v1.5.5 — Multiple SSH addresses for external repositories
 
