@@ -139,7 +139,14 @@ def failure_summary(run: Run, language: str, *, exit_code: int | None = None) ->
     en = language == "en"
     text = ""
     cause = None
-    if run.action != "ssh-command":
+    if exit_code is None and (run.error or "").splitlines()[-1:] == ["Exit code: 137"]:
+        exit_code = 137
+    if exit_code == 137:
+        cause = Cause(
+            (), ("Möglicher RAM-Mangel", "RAM, Swap und das Kernelprotokoll des ausführenden Geräts auf OOM-Meldungen prüfen."),
+            ("Possible memory shortage", "Check RAM, swap and the kernel log for OOM messages on the executing device."),
+        )
+    elif run.action != "ssh-command":
         # A debug-log ID or a wrapper exit code may be all that survived
         # filtering. Consult the bounded run log only when needed.
         text = _events(run.error or "")

@@ -384,7 +384,8 @@ def test_convert_managed_repository_to_ssh_keeps_data_history_and_job_links(tmp_
         assert saved["location"] == fields["location"] and saved["size_bytes"] is None
         assert saved["backup_ssh_endpoint"] is None and saved["restore_ssh_endpoint"] is None
         assert saved["extra_env"] == {"LANG": "C", "BORG_REMOTE_PATH": "borg-1.4"}
-        assert saved["external_ssh_public_key"] and saved["has_external_known_hosts"]
+        assert saved["external_ssh_public_key"].endswith(f" bbm-repository-{rid}")
+        assert saved["has_external_known_hosts"]
         assert get_repository_secret(rid, "passphrase") == "kept-passphrase"
         assert get_repository_secret(rid, "keyfile") == "kept-keyfile"
         assert put().status_code == 400  # A stale edit must not rotate the external key.
@@ -1453,6 +1454,7 @@ def test_external_repository_can_list_archives_without_backup_job(monkeypatch):
         assert repository["has_external_ssh_key"] is True
         assert repository["has_external_known_hosts"] is True
         assert repository["external_ssh_public_key"].startswith("ssh-ed25519 ")
+        assert repository["external_ssh_public_key"].endswith(f" bbm-repository-{repository['id']}")
 
         tested = client.post(f"/api/repositories/{repository['id']}/test", headers=AUTH)
         assert tested.status_code == 202, tested.text
@@ -1655,6 +1657,8 @@ def test_external_repository_refresh_size_persists_successful_storage_probe(monk
         }), ""
 
     async def storage_command(command, **_kwargs):
+        if "repository directory size" in command.preview:
+            return 0, "BBM-SIZE 7654321\n", ""
         assert "df -m" in command.preview
         return 0, (
             "Filesystem 1M-blocks Used Avail Capacity Mounted on\n"
@@ -1685,6 +1689,10 @@ def test_external_repository_refresh_size_persists_successful_storage_probe(monk
         listed = client.get("/api/repositories", headers=AUTH)
 
     assert result.status_code == 200, result.text
+    assert result.json()["filesystem_size_bytes"] == 7654321
+    measured = next(item for item in listed.json() if item["id"] == created["id"])
+    assert measured["filesystem_size_bytes"] == 7654321 and not measured["filesystem_size_stale"]
+    assert measured["deduplicated_size_bytes"] == 1234567
     assert result.json()["storage_usage"]["percent"] == 79.0
     assert result.json()["storage_usage"]["guard_enabled"] is False
     assert listed.status_code == 200, listed.text

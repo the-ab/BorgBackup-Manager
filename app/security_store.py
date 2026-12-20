@@ -874,7 +874,7 @@ def get_session_user(token: str | None, touch: bool = True) -> AuthUser | None:
         _delete_session_best_effort(int(row["session_id"]))
         return None
     user = _row_user(row)
-    if touch and now - last_seen > timedelta(minutes=1):
+    if touch and now > last_seen:
         _touch_session_last_seen_best_effort(int(row["session_id"]), str(row["last_seen_at"]), now)
     return user
 
@@ -903,7 +903,9 @@ def create_session_reload_token(session_token: str, ttl_seconds: int, user_agent
     return reload_token
 
 
-def get_session_user_by_reload_token(token: str | None, user_agent: str | None = None) -> AuthUser | None:
+def get_session_user_by_reload_token(
+    token: str | None, user_agent: str | None = None, *, touch: bool = False,
+) -> AuthUser | None:
     if not token:
         return None
     token_hash = hashlib.sha256(token.encode("ascii", errors="ignore")).hexdigest()
@@ -935,6 +937,8 @@ def get_session_user_by_reload_token(token: str | None, user_agent: str | None =
         return None
     if not user_agent_matches:
         return None
+    if touch and now > last_seen:
+        _touch_session_last_seen_best_effort(session_id, str(row["last_seen_at"]), now)
     return user
 
 

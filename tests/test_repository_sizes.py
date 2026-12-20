@@ -135,3 +135,81 @@ def test_scan_rejects_replaced_mount(monkeypatch, tmp_path):
     monkeypatch.setattr(repository_io, "nfs_mount", lambda path: next(mounts))
     with pytest.raises(repository_io.NfsTargetChanged):
         repository_io.bounded_size_scan(size_scan.__file__, tmp_path, tmp_path)
+
+
+def test_external_probe_measures_only_regular_files_and_quotes_path(tmp_path, monkeypatch):
+    import subprocess
+    from app import runner
+    from app.models import Repository
+
+    path = tmp_path / "Borg's archive"
+    path.mkdir()
+    (path / "data").mkdir()
+    (path / "data" / "segment").write_bytes(b"abc")
+    (path / "config").write_bytes(b"config")
+    (tmp_path / "outside").write_bytes(b"not counted")
+    (path / "ignore").symlink_to(tmp_path / "outside")
+    (path / "loop").symlink_to(path, target_is_directory=True)
+    (path / "data" / "sparse").touch()
+    with (path / "data" / "sparse").open("wb") as stream:
+        stream.truncate(1048576)
+    monkeypatch.setattr(runner, "get_repository_secret", lambda *_: "test-credential")
+    repo = Repository(location="ssh://backup@example/./" + path.name)
+    cmd = runner.external_repository_storage_command(repo, directory_size=True)
+    assert cmd.argv[-1] == "0" and "test-credential" not in repr(cmd.argv)
+    result = subprocess.run(["sh", "-c", cmd.argv[-2]], cwd=tmp_path, capture_output=True, text=True)
+    assert result.returncode == 0 and result.stdout.strip() == "BBM-SIZE 1048585"
+    (path / "config").unlink()
+    assert subprocess.run(["sh", "-c", cmd.argv[-2]], cwd=tmp_path).returncode != 0
+
+
+@pytest.mark.parametrize("code,out", [(1, "BBM-SIZE 42"), (124, ""), (0, "0"), (0, "BBM-SIZE -1"),
+                                       (0, "BBM-SIZE 123\\npartial"), (0, "invalid"), (0, "BBM-SIZE 9999999999999999999")])
+def test_unavailable_directory_probe_preserves_borg_stats(monkeypatch, code, out):
+    import asyncio
+    from app import service
+
+    async def probe(command, **kwargs):
+        return code, out, "not available"
+
+    monkeypatch.setattr(service, "execute", probe)
+    monkeypatch.setattr(service, "external_repository_storage_command", lambda *a, **kw: object())
+    assert asyncio.run(service.external_directory_size(None)) is None
+
+
+def test_directory_size_cache_distinguishes_stale_and_replaced_repository(monkeypatch, tmp_path):
+    from datetime import datetime, timedelta, timezone
+    from app import repository_sizes as sizes
+    from app.models import Repository
+
+    monkeypatch.setattr(sizes, "_SIZE_CACHE", tmp_path)
+    now = datetime.now(timezone.utc)
+    row = Repository(id=23, location="ssh://backup@nas/repo", initialized=True, created_at=now,
+                     size_checked_at=now, size_bytes=123, deduplicated_size_bytes=123)
+    assert sizes.directory_measurement(row)[0] is None
+    sizes._cache_directory_size(row, 456)
+    fresh = sizes.directory_measurement(row)
+    assert fresh[0] == 456 and fresh[2] is False
+    row.size_checked_at += timedelta(minutes=2)
+    assert sizes.directory_measurement(row) == (456, fresh[1], True)
+    row.location += "-new"
+    assert sizes.directory_measurement(row)[0] is None
+    sizes.discard_directory_size(row.id)
+    assert not list(tmp_path.iterdir())
+
+
+def test_external_measurement_discarded_after_endpoint_change(monkeypatch):
+    from contextlib import nullcontext
+    from unittest.mock import Mock
+    from app import repository_sizes as sizes
+    from app.models import Repository
+
+    before = Repository(id=23, location="ssh://backup@nas/one")
+    after = Repository(id=23, location="ssh://backup@nas/two")
+    db = Mock()
+    db.get.return_value = after
+    monkeypatch.setattr(sizes, "SessionLocal", lambda: nullcontext(db))
+    with pytest.raises(ValueError, match="geändert"):
+        sizes.store_repository_statistics(23, expected_repository=before, filesystem_size=123)
+    db.commit.assert_not_called()
+    assert after.size_checked_at is None

@@ -426,6 +426,37 @@ async function api(path, options = {}) {
   return response.status === 204 ? null : response.json();
 }
 
+// Only trusted interaction signals activity. View refreshes, focus changes
+// and background timers never send an independent keepalive.
+let lastActivitySent = -Infinity;
+let activityTimer = null;
+function reportActivity() {
+  activityTimer = null;
+  if (!state.currentUser) return;
+  lastActivitySent = performance.now();
+  // Normal 401 handling signs out an expired session. A transient network
+  // failure can be retried on the next interaction.
+  api('/auth/activity', {method: 'POST'}).catch(() => { lastActivitySent = -Infinity; });
+}
+
+function onUserActivity(event) {
+  if (!event.isTrusted || !state.currentUser || document.hidden) return;
+  const wait = 3000 - (performance.now() - lastActivitySent);
+  if (activityTimer !== null) clearTimeout(activityTimer);
+  if (wait <= 0) reportActivity();
+  else {
+    const due = performance.now() + wait;
+    activityTimer = setTimeout(() => {
+      activityTimer = null;
+      // Do not count an old interaction after suspension of this tab.
+      if (performance.now() - due < 1000) reportActivity();
+    }, wait);
+  }
+}
+for (const type of ['pointerdown', 'click', 'keydown', 'input', 'change', 'wheel', 'touchstart']) {
+  document.addEventListener(type, onUserActivity, {capture: true, passive: true});
+}
+
 let loginInProgress = false;
 
 async function verifyBrowserSession() {
@@ -867,7 +898,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.5.5`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.5.6`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -1303,6 +1334,14 @@ function sourceStatsLine(job, refreshable = false) {
   return `<span class="source-stat-line"><span class="source-stat-copy"><span><b>Quellenstatistik:</b> ${values}</span><small class="${limitation ? 'warning-text' : ''}">${hasStats ? esc(detail) : 'Noch keine Quellenstatistik gespeichert'}</small></span>${refresh}</span>`;
 }
 
+function entityId(id) {
+  return Number.isInteger(id) ? `<small><code>#${id}</code></small>` : '';
+}
+
+function jobRepositoryOptions(repos) {
+  return repos.map((repo) => `<option value="${repo.id}">#${repo.id} – ${esc(repo.name)}</option>`).join('');
+}
+
 function dashboardJobTable(jobs) {
   if (!jobs?.length) return '<div class="empty">Noch keine Backup-Jobs angelegt.</div>';
   const rows = sortedDashboardJobs(jobs).map((job) => {
@@ -1331,7 +1370,7 @@ function dashboardJobTable(jobs) {
       : (!job.host_enabled || !job.repository_enabled)
         ? {label: 'blockiert', badgeClass: 'warning'}
         : {label: 'aktiv', badgeClass: 'success'};
-    return `<tr><td data-label="Status"><span class="badge ${dashboardStatus.badgeClass}">${dashboardStatus.label}</span></td><td data-label="Job"><button class="entity-link" ${bbmAction('goToView', 'jobs')}>${esc(job.name)}</button></td><td data-label="Gerät">${esc(job.host_name)}</td><td data-label="Repository">${esc(job.repository_name)}</td><td data-label="Quellen"><span class="path-list">${job.source_paths.map((path) => `<code>${esc(path)}</code>`).join('')}</span>${sourceStatsLine(job, false)}</td><td data-label="Zeitplan">${esc(schedule)}</td><td data-label="Letzter Job">${lastRun}</td><td data-label="Größe letzte Sicherung">${size}</td><td data-label="Aktion">${startAction}</td></tr>`;
+    return `<tr><td data-label="Status"><span class="badge ${dashboardStatus.badgeClass}">${dashboardStatus.label}</span></td><td data-label="Job"><button class="entity-link" ${bbmAction('goToView', 'jobs')}>${esc(job.name)}</button>${entityId(job.id)}</td><td data-label="Gerät">${esc(job.host_name)}</td><td data-label="Repository">${esc(job.repository_name)}${entityId(job.repository_id)}</td><td data-label="Quellen"><span class="path-list">${job.source_paths.map((path) => `<code>${esc(path)}</code>`).join('')}</span>${sourceStatsLine(job, false)}</td><td data-label="Zeitplan">${esc(schedule)}</td><td data-label="Letzter Job">${lastRun}</td><td data-label="Größe letzte Sicherung">${size}</td><td data-label="Aktion">${startAction}</td></tr>`;
   }).join('');
   return `<div class="table-scroll dashboard-jobs-scroll"><table class="data-table dashboard-jobs-table"><thead><tr><th>Status</th><th>Job</th><th>Gerät</th><th>Repository</th><th>Quellen</th><th>Zeitplan</th><th>Letzter Job</th><th>Größe letzte Sicherung</th><th>Aktion</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -1363,6 +1402,28 @@ function renderDashboard(data) {
   $('#recent-runs').innerHTML = data.runs.length ? runTable(data.runs) : '<div class="empty">Noch keine Aktivitäten.</div>';
 }
 
+function hostRepositoryAccess(hostId, jobs, repos) {
+  const english = currentLanguage() === 'en';
+  const managed = new Map();
+  const external = new Set();
+  for (const job of jobs) {
+    if (job.host_id !== hostId) continue;
+    const repo = repos.get(job.repository_id);
+    if (!repo) continue;
+    if (repo.managed) managed.set(repo.id, job.repository_access_ready);
+    else external.add(repo.id);
+  }
+  const ids = (values) => [...values].sort((a, b) => a - b).map((id) => `<code>#${Number(id)}</code>`).join(', ');
+  const lines = [];
+  if (managed.size) {
+    const ready = [...managed.values()].every(Boolean);
+    const status = ready ? (english ? 'configured' : 'eingerichtet') : (english ? 'incomplete' : 'unvollständig');
+    lines.push(`<div>${english ? 'Managed' : 'Verwaltet'} · ${ids(managed.keys())}<br><small>${status} · ${english ? 'Set up in backup job' : 'Einrichtung beim Backup-Job'}</small></div>`);
+  }
+  if (external.size) lines.push(`<div>${english ? 'External' : 'Extern'} · ${ids(external)}</div>`);
+  return lines.join('') || (english ? 'No assignment' : 'keine Zuordnung');
+}
+
 function renderHosts() {
   const actionHostSelect = $('#host-ssh-action-form')?.elements.host_id;
   if (actionHostSelect) {
@@ -1387,12 +1448,11 @@ function renderHosts() {
     renderHostSshActions();
     return;
   }
+  const reposById = new Map(state.repos.map((repo) => [repo.id, repo]));
   const rows = sortedHosts(visibleHosts).map((host) => {
-    const assignments = state.jobs.filter((job) => job.host_id === host.id && state.repos.some((repo) => repo.id === job.repository_id && repo.managed));
-    const ready = host.repository_ready && assignments.length > 0;
     const versionText = host.borg_version ? `Borg ${esc(host.borg_version)}` : 'nicht geprüft';
     const versionClass = host.borg_version_status || 'unknown';
-    return `<tr><td data-label="Status"><span class="badge ${host.enabled ? 'success' : 'inactive'}">${host.enabled ? 'aktiv' : 'inaktiv'}</span></td><td data-label="Gerät"><button class="entity-link" ${bbmAction('editHost', host.id)}>${esc(host.name)}</button></td><td data-label="SSH"><code>${esc(host.username)}@${esc(host.address)}:${host.port}</code></td><td data-label="Borg"><span class="badge ${esc(versionClass)}">${versionText}</span></td><td data-label="Repository-Zugänge">${assignments.length ? `${ready ? 'eingerichtet' : 'unvollständig'} · ${assignments.length}<small>Einrichtung direkt beim Backup-Job</small>` : 'keine Zuordnung'}</td><td data-label="Aktionen"><div class="table-actions"><button class="secondary" ${bbmAction('checkHostVersion', host.id)}>Borg prüfen</button><button class="${host.enabled ? 'danger ghost' : 'secondary'}" ${bbmAction('setHostEnabled', host.id, !host.enabled)}>${host.enabled ? 'Deaktivieren' : 'Aktivieren'}</button><button class="secondary" ${bbmAction('editHost', host.id)}>Bearbeiten</button><button class="danger ghost" ${bbmAction('removeEntity', 'hosts', host.id)}>Löschen</button></div></td></tr>`;
+    return `<tr><td data-label="Status"><span class="badge ${host.enabled ? 'success' : 'inactive'}">${host.enabled ? 'aktiv' : 'inaktiv'}</span></td><td data-label="Gerät"><button class="entity-link" ${bbmAction('editHost', host.id)}>${esc(host.name)}</button></td><td data-label="SSH"><code>${esc(host.username)}@${esc(host.address)}:${host.port}</code></td><td data-label="Borg"><span class="badge ${esc(versionClass)}">${versionText}</span></td><td data-label="Repository-Zugänge">${hostRepositoryAccess(host.id, state.jobs, reposById)}</td><td data-label="Aktionen"><div class="table-actions"><button class="secondary" ${bbmAction('checkHostVersion', host.id)}>Borg prüfen</button><button class="${host.enabled ? 'danger ghost' : 'secondary'}" ${bbmAction('setHostEnabled', host.id, !host.enabled)}>${host.enabled ? 'Deaktivieren' : 'Aktivieren'}</button><button class="secondary" ${bbmAction('editHost', host.id)}>Bearbeiten</button><button class="danger ghost" ${bbmAction('removeEntity', 'hosts', host.id)}>Löschen</button></div></td></tr>`;
   }).join('');
   $('#host-list').innerHTML = `<div class="table-scroll"><table class="data-table"><thead><tr><th>Status</th><th>Gerät</th><th>SSH</th><th>Borg</th><th>Repository-Zugänge</th><th>Aktionen</th></tr></thead><tbody>${rows}</tbody></table></div>`;
   renderHostSshActions();
@@ -1452,13 +1512,18 @@ function renderRepos() {
     const errorInfo = repo.validation_error
       ? `<small class="repository-error-summary">${esc(repo.validation_error)} ${detailsButton}</small>` : '';
     const hasBorgStats = [repo.original_size_bytes, repo.compressed_size_bytes, repo.deduplicated_size_bytes].some((value) => value != null);
+    const filesystemBytes = repo.managed ? repo.size_bytes : repo.filesystem_size_bytes;
+    const unavailable = currentLanguage() === 'en' ? 'Unavailable' : 'nicht ermittelbar';
+    const oldMeasurement = repo.filesystem_size_stale && repo.filesystem_checked_at
+      ? `<small class="warning-text">${currentLanguage() === 'en' ? 'Outdated' : 'Veraltet'} · ${esc(formatDate(repo.filesystem_checked_at))}</small>`
+      : '';
     const sizeRows = [
       `<span><small>Original</small><b>${formatBytes(repo.original_size_bytes)}</b></span>`,
       `<span><small>Dedupliziert</small><b>${formatBytes(repo.deduplicated_size_bytes)}</b></span>`,
       `<span><small>Komprimiert</small><b>${formatBytes(repo.compressed_size_bytes)}</b></span>`,
-      repo.managed ? `<span><small>Dateisystem</small><b>${formatBytes(repo.size_bytes)}</b></span>` : '',
+      `<span><small>${currentLanguage() === 'en' ? 'Filesystem' : 'Dateisystem'}</small><b>${filesystemBytes == null ? unavailable : formatBytes(filesystemBytes)}${oldMeasurement}</b></span>`,
     ].filter(Boolean).join('');
-    const sizeInfo = hasBorgStats || (repo.managed && repo.size_bytes != null)
+    const sizeInfo = hasBorgStats || filesystemBytes != null || !repo.managed
       ? `<div class="repository-size-grid">${sizeRows}</div><small>${repo.size_stale ? (currentLanguage() === 'en' ? 'Outdated · ' : 'Veraltet · ') : ''}${repo.size_checked_at ? `Stand ${esc(formatDate(repo.size_checked_at))}` : 'noch nicht aktualisiert'}</small>`
       : `<span>nicht berechnet</span><small>Borg-Statistik${repo.managed ? ' und Dateisystembelegung' : ''}</small>`;
     const repositoryMissing = Boolean(repo.managed && repo.initialized && !repo.repository_present);
@@ -1622,9 +1687,9 @@ function renderJobs() {
           ? 'Repository-Zugang zuerst einrichten'
           : 'Backup jetzt starten';
     if (!admin) {
-      return `<tr><td data-label="Status"><span class="badge ${operationalStatus.badgeClass}">${operationalStatus.label}</span>${!repo?.enabled ? '<small class="warning-text">Repository ist deaktiviert</small>' : !repositoryReady ? '<small class="warning-text">Repository fehlt oder ist nicht initialisiert</small>' : accessRequired && !accessReady ? '<small class="warning-text">Repository-Zugang fehlt</small>' : ''}</td><td data-label="Job">${jobLink}<small><code>${esc(job.archive_prefix)}*</code></small></td><td data-label="Gerät">${esc(host?.name || '?')}</td><td data-label="Repository">${esc(repo?.name || '?')}</td><td data-label="Quellen"><span class="path-list">${job.source_paths.map((path) => `<code>${esc(path)}</code>`).join('')}</span>${sourceStatsLine(job, true)}</td><td data-label="Zeitplan"><span>${esc(job.schedule_mode === 'scheduled' ? (job.schedule_names || []).join(', ') : 'Manuell')}</span><small>${esc(job.compression)}</small></td><td data-label="Aktionen"><span class="muted">Nur Ansicht</span></td></tr>`;
+      return `<tr><td data-label="Status"><span class="badge ${operationalStatus.badgeClass}">${operationalStatus.label}</span>${!repo?.enabled ? '<small class="warning-text">Repository ist deaktiviert</small>' : !repositoryReady ? '<small class="warning-text">Repository fehlt oder ist nicht initialisiert</small>' : accessRequired && !accessReady ? '<small class="warning-text">Repository-Zugang fehlt</small>' : ''}</td><td data-label="Job">${jobLink}${entityId(job.id)}<small><code>${esc(job.archive_prefix)}*</code></small></td><td data-label="Gerät">${esc(host?.name || '?')}</td><td data-label="Repository">${esc(repo?.name || '?')}${entityId(job.repository_id)}</td><td data-label="Quellen"><span class="path-list">${job.source_paths.map((path) => `<code>${esc(path)}</code>`).join('')}</span>${sourceStatsLine(job, true)}</td><td data-label="Zeitplan"><span>${esc(job.schedule_mode === 'scheduled' ? (job.schedule_names || []).join(', ') : 'Manuell')}</span><small>${esc(job.compression)}</small></td><td data-label="Aktionen"><span class="muted">Nur Ansicht</span></td></tr>`;
     }
-    return `<tr><td data-label="Status"><span class="badge ${operationalStatus.badgeClass}">${operationalStatus.label}</span>${!repo?.enabled ? '<small class="warning-text">Repository ist deaktiviert</small>' : !repositoryReady ? '<small class="warning-text">Repository fehlt oder ist nicht initialisiert</small>' : accessRequired && !accessReady ? '<small class="warning-text">Repository-Zugang fehlt</small>' : ''}</td><td data-label="Job">${jobLink}<small><code>${esc(job.archive_prefix)}*</code></small></td><td data-label="Gerät">${esc(host?.name || '?')}</td><td data-label="Repository">${esc(repo?.name || '?')}</td><td data-label="Quellen"><span class="path-list">${job.source_paths.map((path) => `<code>${esc(path)}</code>`).join('')}</span>${sourceStatsLine(job, true)}</td><td data-label="Zeitplan"><span>${esc(job.schedule_mode === 'scheduled' ? (job.schedule_names || []).join(', ') : 'Manuell')}</span><small>${esc(job.compression)}</small></td><td data-label="Aktionen"><div class="table-actions"><button ${bbmAction('action', job.id, 'backup')} ${startDisabled ? 'disabled' : ''} title="${esc(startTitle)}">Starten</button><button class="secondary" ${bbmAction('openRepositoryArchives', job.repository_id)} ${repositoryReady ? '' : 'disabled'}>Archive</button><button class="secondary" ${bbmAction('editJob', job.id)}>Bearbeiten</button><button class="secondary" data-job-toggle="${job.id}" ${bbmAction('toggleJobActions', job.id)}>${open ? 'Weniger' : 'Mehr'}</button></div></td></tr><tr class="job-detail-row ${open ? '' : 'hidden'}" data-job-detail="${job.id}"><td colspan="7"><div class="job-more-grid"><section class="job-action-group job-action-group-wide"><div class="job-action-heading"><h4>Prüfen</h4></div><div class="job-action-buttons"><button ${bbmAction('action', job.id, 'probe')} ${accessReady && repositoryReady ? '' : 'disabled'}>Verbindung</button><button ${bbmAction('action', job.id, 'info')} ${accessReady && repositoryReady ? '' : 'disabled'}>Job-Info</button><button ${bbmAction('action', job.id, 'version')} ${repo?.enabled ? '' : 'disabled'}>Borg-Version</button><button ${bbmAction('action', job.id, 'source-stats')} ${host?.enabled && repo?.enabled ? '' : 'disabled'}>Quellenstatistik</button><button ${bbmAction('action', job.id, 'check')} ${accessReady && repositoryReady ? '' : 'disabled'}>Repository</button><button ${bbmAction('action', job.id, 'verify')} ${accessReady && repositoryReady ? '' : 'disabled'}>Vollprüfung</button>${relocationButton}</div></section>${accessSection}<section class="job-action-group"><div class="job-action-heading"><h4>Speicherpflege</h4></div><div class="job-action-buttons"><button ${bbmAction('action', job.id, 'prune')} ${accessReady && repositoryReady ? '' : 'disabled'}>Archive bereinigen</button><button ${bbmAction('action', job.id, 'compact')} ${accessReady && repositoryReady ? '' : 'disabled'}>Compact</button><button ${bbmAction('openRepositoryArchives', job.repository_id)} ${repositoryReady ? '' : 'disabled'}>Archive</button></div></section>${manageSection}</div></td></tr>`;
+    return `<tr><td data-label="Status"><span class="badge ${operationalStatus.badgeClass}">${operationalStatus.label}</span>${!repo?.enabled ? '<small class="warning-text">Repository ist deaktiviert</small>' : !repositoryReady ? '<small class="warning-text">Repository fehlt oder ist nicht initialisiert</small>' : accessRequired && !accessReady ? '<small class="warning-text">Repository-Zugang fehlt</small>' : ''}</td><td data-label="Job">${jobLink}${entityId(job.id)}<small><code>${esc(job.archive_prefix)}*</code></small></td><td data-label="Gerät">${esc(host?.name || '?')}</td><td data-label="Repository">${esc(repo?.name || '?')}${entityId(job.repository_id)}</td><td data-label="Quellen"><span class="path-list">${job.source_paths.map((path) => `<code>${esc(path)}</code>`).join('')}</span>${sourceStatsLine(job, true)}</td><td data-label="Zeitplan"><span>${esc(job.schedule_mode === 'scheduled' ? (job.schedule_names || []).join(', ') : 'Manuell')}</span><small>${esc(job.compression)}</small></td><td data-label="Aktionen"><div class="table-actions"><button ${bbmAction('action', job.id, 'backup')} ${startDisabled ? 'disabled' : ''} title="${esc(startTitle)}">Starten</button><button class="secondary" ${bbmAction('openRepositoryArchives', job.repository_id)} ${repositoryReady ? '' : 'disabled'}>Archive</button><button class="secondary" ${bbmAction('editJob', job.id)}>Bearbeiten</button><button class="secondary" data-job-toggle="${job.id}" ${bbmAction('toggleJobActions', job.id)}>${open ? 'Weniger' : 'Mehr'}</button></div></td></tr><tr class="job-detail-row ${open ? '' : 'hidden'}" data-job-detail="${job.id}"><td colspan="7"><div class="job-more-grid"><section class="job-action-group job-action-group-wide"><div class="job-action-heading"><h4>Prüfen</h4></div><div class="job-action-buttons"><button ${bbmAction('action', job.id, 'probe')} ${accessReady && repositoryReady ? '' : 'disabled'}>Verbindung</button><button ${bbmAction('action', job.id, 'info')} ${accessReady && repositoryReady ? '' : 'disabled'}>Job-Info</button><button ${bbmAction('action', job.id, 'version')} ${repo?.enabled ? '' : 'disabled'}>Borg-Version</button><button ${bbmAction('action', job.id, 'source-stats')} ${host?.enabled && repo?.enabled ? '' : 'disabled'}>Quellenstatistik</button><button ${bbmAction('action', job.id, 'check')} ${accessReady && repositoryReady ? '' : 'disabled'}>Repository</button><button ${bbmAction('action', job.id, 'verify')} ${accessReady && repositoryReady ? '' : 'disabled'}>Vollprüfung</button>${relocationButton}</div></section>${accessSection}<section class="job-action-group"><div class="job-action-heading"><h4>Speicherpflege</h4></div><div class="job-action-buttons"><button ${bbmAction('action', job.id, 'prune')} ${accessReady && repositoryReady ? '' : 'disabled'}>Archive bereinigen</button><button ${bbmAction('action', job.id, 'compact')} ${accessReady && repositoryReady ? '' : 'disabled'}>Compact</button><button ${bbmAction('openRepositoryArchives', job.repository_id)} ${repositoryReady ? '' : 'disabled'}>Archive</button></div></section>${manageSection}</div></td></tr>`;
   }).join('');
   list.innerHTML = `<div class="table-scroll"><table class="data-table jobs-table"><thead><tr><th>Status</th><th>Job</th><th>Gerät</th><th>Repository</th><th>Quellen</th><th>Zeitplan</th><th>Aktionen</th></tr></thead><tbody>${rows}</tbody></table></div>`;
 }
@@ -1840,7 +1905,7 @@ function fillSelects(skipView = null) {
   if (skipView !== 'hosts' && !dirtyViews.has('hosts') && !state.entityEditForm) renderHostEndpoints();
   if (skipView !== 'jobs' && !dirtyViews.has('jobs')) {
     $$('select[name=host_id]').forEach((select) => replaceOptions(select, hosts));
-    $$('select[name=repository_id]').forEach((select) => replaceOptions(select, repos));
+    $$('select[name=repository_id]').forEach((select) => replaceOptions(select, jobRepositoryOptions(state.repos)));
     renderJobEndpoint();
   }
   if (skipView !== 'schedules' && !dirtyViews.has('schedules')) {
@@ -5435,6 +5500,9 @@ applyTheme(document.documentElement.dataset.theme || 'light', false);
 window.BBMI18n?.setLanguage?.(currentLanguage(), false);
 
 async function logout(callServer = true) {
+  clearTimeout(activityTimer);
+  activityTimer = null;
+  lastActivitySent = -Infinity;
   resetDepartingView(null);
   closeArchiveBrowser();
   stopViewRefresh();

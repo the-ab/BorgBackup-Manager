@@ -41,6 +41,62 @@ def device_fields():
                 host_key="host.example ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEtesthostkeymaterial")
 
 
+def test_repository_key_comment_survives_legacy_read_and_edit(api):
+    from app.vault import get_repository_secret
+
+    fields, rid = create_repo(api)
+    with SessionLocal() as db:
+        repo = db.get(Repository, rid)
+        saved = repo.external_ssh_public_key
+        assert saved.endswith(f" bbm-repository-{rid}")
+        private = get_repository_secret(rid, "external_ssh_private_key")
+        assert private
+        legacy = saved.rsplit(" ", 1)[0] + " bbm-repository-new"
+        repo.external_ssh_public_key = legacy
+        repo.initialized = True
+        repo.external_storage_total_bytes = 123456
+        db.commit()
+
+    listed = next(r for r in api.get("/api/repositories").json() if r["id"] == rid)
+    assert listed["external_ssh_public_key"] == saved
+    with SessionLocal() as db:
+        assert db.get(Repository, rid).external_ssh_public_key == legacy
+    result = api.put(f"/api/repositories/{rid}", json=fields)
+    assert result.status_code == 200 and result.json()["initialized"]
+    assert result.json()["external_ssh_public_key"] == saved
+    with SessionLocal() as db:
+        repo = db.get(Repository, rid)
+        assert repo.external_ssh_public_key == saved
+        assert repo.external_storage_total_bytes == 123456
+    assert get_repository_secret(rid, "external_ssh_private_key") == private
+
+
+def test_imported_key_uses_each_repository_id_and_retains_key_material(api):
+    from app.external_repository import generate_ed25519_keypair, repository_public_key
+
+    private, public = generate_ed25519_keypair("custom-comment")
+    assert repository_public_key(public, 123) == public
+    assert repository_public_key(None, 123) is None
+    ids = set()
+    for _ in range(2):
+        fields = repository_fields()
+        result = api.post("/api/repositories", json={
+            **fields, "generate_external_ssh_key": False,
+            "external_ssh_private_key": private, "external_known_hosts": "[nas]:23 " + public,
+        })
+        assert result.status_code == 201
+        row = result.json()
+        rid = row["id"]
+        ids.add(rid)
+        assert row["external_ssh_public_key"] == public.rsplit(" ", 1)[0] + f" bbm-repository-{rid}"
+        rotated = api.put(f"/api/repositories/{rid}", json={**fields, "generate_external_ssh_key": True})
+        assert rotated.status_code == 200
+        replacement = rotated.json()["external_ssh_public_key"]
+        assert replacement.endswith(f" bbm-repository-{rid}")
+        assert replacement != row["external_ssh_public_key"]
+    assert len(ids) == 2
+
+
 def test_device_choices_round_trip_across_editors_and_jobs(api):
     fields, rid = create_repo(api)
     url = f"/api/repositories/{rid}"

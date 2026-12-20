@@ -100,6 +100,16 @@ def ssh_target_from_location(location: str) -> ExternalSshTarget | None:
     return ExternalSshTarget(host=parsed.hostname, port=parsed.port or 22)
 
 
+def repository_public_key(key: str | None, repository_id: int) -> str | None:
+    """Label newly prepared keys and legacy placeholders without changing key material."""
+    if not key:
+        return key
+    parts = key.split(maxsplit=2)
+    if len(parts) == 3 and parts[2] in {"bbm-repository", "bbm-repository-new"}:
+        return f"{parts[0]} {parts[1]} bbm-repository-{repository_id}"
+    return key
+
+
 def generate_ed25519_keypair(comment: str) -> tuple[str, str]:
     private_key = Ed25519PrivateKey.generate()
     private_text = private_key.private_bytes(

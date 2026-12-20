@@ -1349,6 +1349,19 @@ async def clear_repository_cache(repository_id: int) -> dict[str, int | bool | s
         _release_repository_exclusive(semaphore, permits)
 
 
+async def external_directory_size(repository: Repository) -> int | None:
+    """Optional measurement only on a size refresh, never on a capacity check."""
+    try:
+        command = external_repository_storage_command(repository, directory_size=True)
+        code, output, _ = await execute(command, capture_limit_bytes=4096)
+        match = re.fullmatch(r"BBM-SIZE ([0-9]{1,19})", output.strip())
+        if code == 0 and match and int(match[1]) <= 2**63 - 1:
+            return int(match[1])
+    except (OSError, ValueError, TimeoutError):
+        pass
+    return None
+
+
 async def refresh_repository_statistics(repository_id: int) -> dict[str, int | None]:
     """Refresh Borg totals and managed filesystem usage for one repository."""
     with SessionLocal() as db:
@@ -1383,8 +1396,11 @@ async def refresh_repository_statistics(repository_id: int) -> dict[str, int | N
             summary, output, error,
         ))
     statistics = repository_statistics_from_borg_info(output)
+    if not managed:
+        filesystem_size = await external_directory_size(repository)
     stored = store_repository_statistics(
         repository_id,
+        expected_repository=repository if not managed else None,
         filesystem_size=filesystem_size,
         original_size=statistics.get("original_size"),
         compressed_size=statistics.get("compressed_size"),
@@ -1887,6 +1903,9 @@ async def _execute_run_inner(
                     )[-stderr_tail_bytes:]
                 else:
                     filtered_error = public_error_message(technical_error_id)
+            if failed_exit_code == 137:
+                # Keep the actual status even when a preceding warning survived filtering.
+                filtered_error = (filtered_error.rstrip() + "\nExit code: 137").strip()[-stderr_tail_bytes:]
             run.output = clean_output
             run.error = filtered_error
             preview_parts = [part for part in (clean_output, filtered_error) if part]

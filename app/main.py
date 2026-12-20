@@ -92,7 +92,7 @@ from app.database import SessionLocal, engine, initialize_manager_database
 from app.database_maintenance import cleanup_manager_database, database_cleanup_preview
 from app.external_repository import (
     external_filesystem_parallel_identity, fingerprint_known_hosts, generate_ed25519_keypair, normalize_known_hosts,
-    public_key_from_private, repository_location_uses_ssh, scan_repository_host_key,
+    public_key_from_private, repository_location_uses_ssh, repository_public_key, scan_repository_host_key,
     storage_probe_target_from_location,
 )
 from app.repository_diagnostics import compact_repository_diagnostic, manager_location_change, probe_diagnosis, relocated_from
@@ -182,6 +182,7 @@ from app.schemas import (
 )
 from app.repository_sizes import (
     managed_repository_filesystem_size, repository_statistics_from_borg_info, size_is_stale,
+    directory_measurement, discard_directory_size,
     store_repository_statistics,
 )
 from app.run_logs import available_run_log_ids, cleanup_orphan_run_logs, delete_run_log, read_run_log, read_run_log_delta, run_log_path, run_log_storage_bytes
@@ -213,7 +214,7 @@ from app.vault import (
     delete_repository_secrets, get_repository_secret, repository_secret_exists,
     set_repository_secret, store_repository_environment,
 )
-from app.security import require_authenticated_user, require_token, session_cookie_values
+from app.security import record_user_activity, require_authenticated_user, require_token, session_cookie_values
 from app.request_security import (
     client_address,
     origin_matches_request,
@@ -233,7 +234,7 @@ from app.service import (
     queue_repository_action,
     queue_repository_archive_refresh,
     queue_repository_init,
-    refresh_external_repository_storage,
+    refresh_external_repository_storage, external_directory_size,
     reset_managed_repository_state,
     retry_run,
     repository_in_use,
@@ -359,6 +360,7 @@ def repo_out(
     server_version = None if row.storage_path else next(
         (version for version, executable in BORG_SERVER_EXECUTABLES.items() if executable == remote_path), None
     )
+    filesystem_bytes, filesystem_at, filesystem_stale = directory_measurement(row)
     return RepositoryOut(
         id=row.id, name=row.name, enabled=bool(row.enabled), location=row.location,
         external_ssh_addresses=[] if row.storage_path else addresses,
@@ -372,7 +374,7 @@ def repo_out(
         has_passphrase=has("passphrase"),
         has_keyfile=has("keyfile"),
         has_external_ssh_key=has("external_ssh_private_key"),
-        external_ssh_public_key=row.external_ssh_public_key,
+        external_ssh_public_key=repository_public_key(row.external_ssh_public_key, row.id),
         has_external_known_hosts=has("external_known_hosts"),
         external_host_fingerprint=row.external_host_fingerprint,
         validation_error=row.validation_error,
@@ -380,6 +382,9 @@ def repo_out(
         location_change=manager_location_change(row),
         validated_at=row.validated_at,
         size_bytes=row.size_bytes,
+        filesystem_size_bytes=filesystem_bytes,
+        filesystem_checked_at=filesystem_at,
+        filesystem_size_stale=filesystem_stale,
         original_size_bytes=row.original_size_bytes,
         compressed_size_bytes=row.compressed_size_bytes,
         deduplicated_size_bytes=row.deduplicated_size_bytes,
@@ -488,12 +493,14 @@ async def prepare_external_repository_credentials(data, existing: Repository | N
 
     private_key = data.external_ssh_private_key.get_secret_value() if data.external_ssh_private_key else None
     if data.generate_external_ssh_key:
-        private_key, public_key = generate_ed25519_keypair(f"bbm-repository-{existing.id if existing else 'new'}")
+        private_key, public_key = generate_ed25519_keypair("bbm-repository")
     elif private_key:
-        public_key = public_key_from_private(private_key, f"bbm-repository-{existing.id if existing else 'new'}")
+        public_key = public_key_from_private(private_key, "bbm-repository")
     elif existing:
         private_key = get_repository_secret(existing, "external_ssh_private_key")
-        public_key = existing.external_ssh_public_key or (public_key_from_private(private_key) if private_key else None)
+        public_key = existing.external_ssh_public_key or (
+            public_key_from_private(private_key, "bbm-repository") if private_key else None
+        )
     else:
         private_key = public_key = None
     if not private_key or not public_key:
@@ -1411,6 +1418,11 @@ def auth_logout(
     return {"status": "logged-out"}
 
 
+@app.post("/api/auth/activity", status_code=204, dependencies=[Depends(record_user_activity)])
+def auth_activity() -> Response:
+    return Response(status_code=204)
+
+
 @app.get("/api/auth/status")
 def auth_status(
     request: Request,
@@ -1422,7 +1434,7 @@ def auth_status(
     user = None
     valid_token = None
     for token in values:
-        candidate = get_session_user(token)
+        candidate = get_session_user(token, touch=False)
         if candidate is not None:
             user = candidate
             valid_token = token
@@ -2717,13 +2729,19 @@ async def refresh_size(repository_id: int) -> dict:
         statistics = repository_statistics_from_borg_info(output)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
-    stored = store_repository_statistics(
-        repository_id,
-        filesystem_size=filesystem_size,
-        original_size=statistics.get("original_size"),
-        compressed_size=statistics.get("compressed_size"),
-        deduplicated_size=statistics.get("deduplicated_size"),
-    )
+    if not managed:
+        filesystem_size = await external_directory_size(repository)
+    try:
+        stored = store_repository_statistics(
+            repository_id,
+            expected_repository=repository if not managed else None,
+            filesystem_size=filesystem_size,
+            original_size=statistics.get("original_size"),
+            compressed_size=statistics.get("compressed_size"),
+            deduplicated_size=statistics.get("deduplicated_size"),
+        )
+    except (ValueError, LookupError) as exc:
+        raise HTTPException(409, str(exc)) from exc
     return {
         "repository_id": repository_id,
         "size_bytes": stored["size_bytes"],
@@ -2774,7 +2792,6 @@ async def create_repository(data: RepositoryIn):
             passphrase_env=None,
             encryption_mode=data.encryption_mode,
             storage_path=storage_path,
-            external_ssh_public_key=external_credentials.get("external_ssh_public_key"),
             external_host_fingerprint=external_credentials.get("external_host_fingerprint"),
             initialized=False,
             validation_error=None,
@@ -2785,6 +2802,10 @@ async def create_repository(data: RepositoryIn):
         )
         db.add(row)
         try:
+            if public_key := external_credentials.get("external_ssh_public_key"):
+                # The database assigns the ID. Keep the final label in the same transaction.
+                db.flush()
+                row.external_ssh_public_key = repository_public_key(public_key, row.id)
             db.commit()
         except IntegrityError as exc:
             raise HTTPException(409, "Repository name already exists") from exc
@@ -2857,7 +2878,8 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         if row.initialized and row.encryption_mode != data.encryption_mode:
             raise HTTPException(400, "Repository encryption cannot be changed after initialization")
         previous_location = row.location
-        previous_external_public_key = row.external_ssh_public_key
+        # A legacy comment alone must not invalidate an already verified connection.
+        previous_external_public_key = repository_public_key(row.external_ssh_public_key, row.id)
         previous_external_fingerprint = row.external_host_fingerprint
         external_credentials: dict[str, str | None] = {}
         if not data.managed:
@@ -2907,7 +2929,7 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
         environment.update(endpoints)
         if not data.managed:
             next_location = data.location or row.location
-            next_public_key = external_credentials.get("external_ssh_public_key")
+            next_public_key = repository_public_key(external_credentials.get("external_ssh_public_key"), row.id)
             next_fingerprint = external_credentials.get("external_host_fingerprint")
             connection_changed = bool(
                 converting or next_location != previous_location
@@ -3083,6 +3105,7 @@ def delete_repository(row_id: int):
     if key_path:
         key_path.unlink(missing_ok=True)
     delete_repository_secrets(row_id)
+    discard_directory_size(row_id)
     invalidate_archive_cache(row_id)
     sync_repository_access_assignments(); sync_schedules()
     return Response(status_code=204)
@@ -4167,6 +4190,13 @@ def run_json(
                 "Nur wenn sicher kein Prozess mehr läuft, die verwaiste Sperre mit break-lock entfernen."
             ),
         }
+    killed = row.status == "failed" and (row.error or "").splitlines()[-1:] == ["Exit code: 137"]
+    if killed:
+        diagnosis = {
+            "title": "Exit-Code 137 · Möglicher RAM-Mangel",
+            "detail": "Der Prozess wurde beendet. Die Ursache lässt sich aus dem Exit-Code allein nicht bestimmen.",
+            "action": "Auf dem ausführenden Gerät RAM, Swap und das Kernelprotokoll auf OOM-Meldungen prüfen.",
+        }
     duration = None
     if row.started_at:
         started = row.started_at.replace(tzinfo=timezone.utc) if row.started_at.tzinfo is None else row.started_at
@@ -4180,6 +4210,8 @@ def run_json(
     version = row.borg_version if version_tuple(row.borg_version) else parse_borg_version(version_source)
     compatibility = classify_borg_version(version) if version else None
     display_error = extract_error_output(row.error or "")
+    if killed and "Exit code: 137" not in display_error.splitlines():
+        display_error = (display_error + "\nExit code: 137").strip()
     if not display_error and row.status in {"failed", "warning"}:
         display_error = extract_error_output(diagnostic_text)
     backup_progress = None
