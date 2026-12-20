@@ -459,7 +459,7 @@ def _assign_host_endpoints(db, host_id: int, choices: dict[str, str | None]) -> 
         _assign_device_endpoint(repo, host_id, choices[str(repo.id)])
 
 
-async def prepare_external_repository_credentials(async def prepare_external_repository_credentials(data, existing: Repository | None = None) -> dict[str, str | None]:
+async def prepare_external_repository_credentials(data, existing: Repository | None = None) -> dict[str, str | None]:
     location = data.location or (existing.location if existing else "")
     if not repository_location_uses_ssh(location):
         return {
