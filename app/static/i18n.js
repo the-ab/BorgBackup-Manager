@@ -2,6 +2,24 @@
   'use strict';
 
   const exact = {
+      "SSH-Endpunkt pro Gerät": "SSH endpoint per device",
+      "Für ein anderes Netz die Adresse desselben SSH-Servers eintragen, z. B. nas.example.org:2222 oder [2001:db8::8]. Ohne Port gilt der Port der Repository-URL. Ein leeres Feld verwendet die Standardadresse.": "For another network, enter an address of the same SSH server, e.g. nas.example.org:2222 or [2001:db8::8]. Omit the port to use the port from the repository URL. Leave a field blank to use the default address.",
+      "Gilt für Backups, Geräteprüfungen, Standortbestätigungen und das gewählte Restore-Ziel. Der Manager verwendet weiterhin die Repository-URL. Der geprüfte Hostschlüssel muss übereinstimmen.": "Applies to backups, device checks, location confirmations and the selected restore target. The manager keeps using the repository URL. The verified host key must match.",
+      "Unbekanntes Gerät für den SSH-Endpunkt. Bitte die Geräteliste neu laden.": "Unknown SSH endpoint device. Reload the device list.",
+      "SSH-Fehler · Hostschlüssel nicht bestätigt": "SSH error · Host key not verified",
+      "SSH-Fehler · Anmeldung abgelehnt": "SSH error · Authentication rejected",
+      "SSH-Fehler · Name nicht auflösbar": "SSH error · Name resolution failed",
+      "SSH-Fehler · Ziel nicht erreichbar": "SSH error · Destination unreachable",
+      "SSH-Fehler · Verbindung abgelehnt": "SSH error · Connection refused",
+      "SSH-Fehler · Zeitüberschreitung": "SSH error · Connection timed out",
+      "Den Fingerprint auf einem unabhängigen Weg vergleichen und den hinterlegten Hostschlüssel prüfen.": "Compare the fingerprint independently and check the stored host key.",
+      "Benutzer, öffentlichen Schlüssel und dessen Freigabe am SSH-Ziel prüfen.": "Check the account and public key authorization at the SSH destination.",
+      "Hostnamen und DNS auf dem Ausgangsgerät prüfen.": "Check the hostname and DNS on the initiating device.",
+      "Route, Gateway und Firewall zwischen den beteiligten Netzen prüfen.": "Check routing, gateway and firewall between the networks.",
+      "Zieladresse, Port und SSH-Dienst prüfen.": "Check the destination, port and SSH service.",
+      "SSH-Adresse, Port, Routing und Firewall vom Ausgangsgerät aus prüfen.": "Check the SSH address, port, routing and firewall from the initiating device.",
+      "Der Manager konnte die SSH-Verbindung zum Gerät nicht herstellen.": "The manager could not connect to the device over SSH.",
+      "Das Gerät konnte die SSH-Verbindung zum Repository nicht herstellen.": "The device could not connect to the repository over SSH.",
       "Zentrale für deine Backups.": "Your backup control center.",
       "Benutzername": "Username",
       "Passwort": "Password",
@@ -1183,6 +1201,8 @@
       return leading + translateRaw(debugReference[1]) + ` Technical details: debug log, error ID ${debugReference[2]}.` + trailing;
     }
     if (exact[core]) return leading + exact[core] + trailing;
+    const probe = core.match(/^(SSH-Fehler · [^·]+) · (.+)$/);
+    if (probe) return leading + translateRaw(probe[1]) + ' · ' + translateRaw(probe[2]) + trailing;
     for (const [pattern, replacement] of patterns) {
       if (pattern.test(core)) return leading + core.replace(pattern, replacement) + trailing;
     }

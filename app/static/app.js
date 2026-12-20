@@ -1427,7 +1427,7 @@ function renderRepos() {
   const visibleRepositories = state.repos.filter((repo) => {
     if (!repositoryQuery) return true;
     const repositoryType = repo.managed ? 'verwaltet managed' : 'extern external ssh';
-    const searchable = [repo.id, repo.name, repo.location, repo.backup_ssh_endpoint, repo.encryption_mode, repositoryType]
+    const searchable = [repo.id, repo.name, repo.location, repo.backup_ssh_endpoint, ...Object.values(repo.external_ssh_endpoints || {}), repo.encryption_mode, repositoryType]
       .map((value) => String(value ?? '')).join(' ').toLocaleLowerCase(currentLocale());
     return searchable.includes(repositoryQuery);
   });
@@ -3710,6 +3710,25 @@ async function deleteHostSshAction(id) {
   } catch (error) { toast(error.message, true); }
 }
 
+function renderDeviceEndpoints(routes = {}) {
+  const box = $('#repo-device-routes');
+  const grid = $('#repo-device-fields');
+  const hosts = [...state.hosts].sort((a, b) => a.name.localeCompare(b.name, currentLocale(), {numeric: true}));
+  grid.innerHTML = hosts.map((host) => `<label>${esc(host.name)} · ${esc(host.address)}
+    <input name="device_endpoint_${host.id}" value="${esc(routes[host.id] || '')}" maxlength="259"
+      spellcheck="false" autocomplete="off" placeholder="Standard übernehmen" aria-describedby="repo-device-routes-help"/>
+  </label>`).join('') || '<p class="hint">Noch keine Geräte angelegt.</p>';
+  box.open = Object.keys(routes).length > 0;
+}
+
+function readDeviceEndpoints(form) {
+  const routes = {};
+  for (const [name, value] of form) {
+    if (name.startsWith('device_endpoint_') && value.trim()) routes[name.slice('device_endpoint_'.length)] = value.trim();
+  }
+  return routes;
+}
+
 function resetRepositoryForm() {
   const form = $('#repo-form'); form.reset(); form.elements.id.value = ''; form.elements.import_directory.value = '';
   form.elements.managed.options[0].textContent = 'Verwaltet – neues Repository im eingebundenen Speicher';
@@ -3719,6 +3738,7 @@ function resetRepositoryForm() {
   $('#repo-form-title').textContent = 'Repository hinzufügen'; $('#cancel-repo-edit').classList.add('hidden');
   $('#repo-manager-key-info').classList.add('hidden'); $('#repo-manager-key-info').innerHTML = '';
   clearRepositoryStatus();
+  renderDeviceEndpoints();
   toggleRepositoryMode();
 }
 
@@ -3729,6 +3749,7 @@ function editRepository(id) {
   form.elements.managed.value = String(repo.managed); form.elements.location.value = repo.managed ? '' : repo.location;
   form.elements.backup_ssh_endpoint.value = repo.backup_ssh_endpoint || '';
   form.elements.restore_ssh_endpoint.value = repo.restore_ssh_endpoint || '';
+  renderDeviceEndpoints(repo.external_ssh_endpoints);
   const serverVersion = form.elements.borg_server_version;
   const customBorgPath = !repo.managed && repo.borg_server_version === null;
   serverVersion.querySelector('option[value=""]').hidden = !customBorgPath;
@@ -3832,6 +3853,7 @@ function toggleRepositoryMode() {
   const editing = Boolean(form.elements.id.value);
   const importing = Boolean(form.elements.import_directory.value);
   $('#repo-external-fields').classList.toggle('hidden', managed);
+  if (!managed && !$('#repo-device-fields input')) renderDeviceEndpoints(existingRepository?.external_ssh_endpoints);
   $('#repo-restore-ssh-fields').classList.toggle('hidden', !managed);
   form.elements.backup_ssh_endpoint.disabled = !managed;
   form.elements.restore_ssh_endpoint.disabled = !managed;
@@ -4024,6 +4046,7 @@ bindForm('#repo-form', (form) => {
   if (importDirectory) return api('/repositories/import', {method: 'POST', body: JSON.stringify({...fields, directory_name: importDirectory})});
   return api(id ? `/repositories/${id}` : '/repositories', {method: id ? 'PUT' : 'POST', body: JSON.stringify({
     ...fields, managed, location: managed ? null : form.get('location'), passphrase_env: null,
+    external_ssh_endpoints: managed ? undefined : readDeviceEndpoints(form),
     convert_to_external: existing?.managed && !managed ? form.has('convert_to_external') : undefined,
     external_ssh_private_key: managed ? null : (form.get('external_ssh_private_key') || null),
     external_known_hosts: managed ? null : (form.get('external_known_hosts') || null),
@@ -4794,12 +4817,14 @@ function renderRestoreTargets() {
   const repo = state.repos.find((item) => item.id === job?.repository_id);
   const route = $('#restore-ssh-route');
   route.textContent = '';
-  if (repo?.managed) {
+  const targetId = +select.value || original?.id;
+  const override = repo?.managed ? repo.restore_ssh_endpoint : repo?.external_ssh_endpoints?.[targetId];
+  if (repo?.managed || override || /^ssh:\/\//i.test(repo?.location || '')) {
     try {
-      const standard = new URL(repo.location);
-      const endpoint = repo.restore_ssh_endpoint ? new URL('ssh://' + repo.restore_ssh_endpoint) : standard;
+      const standard = /^ssh:\/\//i.test(repo.location) ? new URL(repo.location) : null;
+      const endpoint = override ? new URL('ssh://' + override) : standard;
       const label = currentLanguage() === 'en' ? 'Restore SSH endpoint' : 'SSH-Endpunkt für den Restore';
-      route.textContent = label + ' · ' + endpoint.hostname + ':' + (endpoint.port || standard.port || '22');
+      route.textContent = label + ' · ' + endpoint.hostname + ':' + (endpoint.port || standard?.port || '22');
     } catch {
       route.textContent = currentLanguage() === 'en' ? 'Invalid restore SSH endpoint' : 'Ungültiger SSH-Endpunkt für den Restore';
     }
@@ -5112,6 +5137,7 @@ $('#restore-form').elements.job_id.onchange = () => {
   syncRestoreArchives(true);
 };
 $('#restore-form').elements.target_host_id.onchange = (event) => {
+  renderRestoreTargets();
   const form = event.target.form;
   if (event.target.value) form.elements.restore_mode.value = 'target';
   delete form.dataset.destinationMode;

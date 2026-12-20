@@ -168,6 +168,12 @@
 <label class="check"><input name="convert_to_external" type="checkbox" disabled/> Ich bestätige den Wechsel auf dasselbe Repository über SSH.</label>
 </div>
 <label>URL des vorhandenen Borg-Repositorys<input name="location" placeholder="ssh://u123456@u123456.your-storagebox.de:23/./borg-repository"/></label>
+<details id="repo-device-routes">
+<summary>SSH-Endpunkt pro Gerät</summary>
+<p class="hint" id="repo-device-routes-help">Für ein anderes Netz die Adresse desselben SSH-Servers eintragen, z. B. nas.example.org:2222 oder [2001:db8::8]. Ohne Port gilt der Port der Repository-URL. Ein leeres Feld verwendet die Standardadresse.</p>
+<p class="hint">Gilt für Backups, Geräteprüfungen, Standortbestätigungen und das gewählte Restore-Ziel. Der Manager verwendet weiterhin die Repository-URL. Der geprüfte Hostschlüssel muss übereinstimmen.</p>
+<div id="repo-device-fields" class="repository-form-grid"></div>
+</details>
 <label>Borg-Version auf dem Server<select name="borg_server_version" aria-describedby="repo-borg-server-version-help">
 <option value="default">Standard</option>
 <option value="1.2">1.2</option>

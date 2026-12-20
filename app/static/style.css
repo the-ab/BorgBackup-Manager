@@ -1051,6 +1051,11 @@ body.compact .settings-section { gap: 8px; padding-top: 11px; }
 .repository-form-grid.credentials { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .repository-form-grid.secrets { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .repository-external-fields { display: grid; gap: 10px; }
+#repo-device-routes { min-width: 0; }
+#repo-device-routes summary { cursor: pointer; font-weight: 600; }
+#repo-device-fields { max-height: 36vh; overflow-y: auto; padding: 4px; grid-template-columns: repeat(auto-fit, minmax(min(100%, 240px), 1fr)); }
+#repo-device-fields label { min-width: 0; overflow-wrap: anywhere; }
+#repo-device-fields input { min-width: 0; width: 100%; }
 .repository-external-fields textarea { min-height: 112px; }
 #repo-operation-status {
   display: grid;
