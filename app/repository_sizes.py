@@ -1,10 +1,15 @@
 from __future__ import annotations
 
+import hashlib
+import json
+import tempfile
+from contextlib import suppress
 from datetime import datetime, timezone
 from pathlib import Path
 
 from app.borg_stats import parse_borg_info
-from app.config import REPOSITORY_ROOT
+from app.config import DATA_DIR, REPOSITORY_ROOT
+from app.time_utils import iso_utc
 from app.database import SessionLocal
 from app.models import Repository
 from app.repository_io import bounded_size_scan
@@ -18,6 +23,56 @@ _stale_sizes: set[int] = set()
 
 def size_is_stale(repository_id: int) -> bool:
     return repository_id in _stale_sizes
+
+
+# A disposable cache preserves the last good remote measurement across
+# restarts without changing the manager schema or the old dashboard metric.
+_SIZE_CACHE = DATA_DIR / "repository-sizes"
+
+
+def _cache_path(repository_id: int) -> Path:
+    return _SIZE_CACHE / f"{int(repository_id)}.json"
+
+
+def _identity(repository: Repository) -> str:
+    fields = [iso_utc(repository.created_at), repository.location, repository.external_host_fingerprint]
+    return hashlib.sha256(json.dumps(fields).encode()).hexdigest()
+
+
+def discard_directory_size(repository_id: int) -> None:
+    with suppress(OSError):
+        _cache_path(repository_id).unlink(missing_ok=True)
+
+
+def directory_measurement(repository: Repository) -> tuple[int | None, str | None, bool]:
+    if repository.storage_path:
+        return repository.size_bytes, iso_utc(repository.size_checked_at), False
+    if repository.size_checked_at:
+        try:
+            path = _cache_path(repository.id)
+            with path.open(encoding="utf-8") as handle:
+                value = json.loads(handle.read(1024))
+            if value["identity"] == _identity(repository) and type(value["bytes"]) is int and value["bytes"] >= 0:
+                stamp = iso_utc(datetime.fromisoformat(value["at"]))
+                stale = stamp != iso_utc(repository.size_checked_at) or not repository.initialized
+                return value["bytes"], stamp, stale
+        except (OSError, ValueError, TypeError, KeyError, OverflowError):
+            pass
+    return None, None, False
+
+
+def _cache_directory_size(repository: Repository, total: int) -> None:
+    payload = {"identity": _identity(repository), "bytes": total, "at": repository.size_checked_at.isoformat()}
+    with suppress(OSError):
+        _SIZE_CACHE.mkdir(mode=0o700, parents=True, exist_ok=True)
+        with tempfile.NamedTemporaryFile(dir=_SIZE_CACHE, mode="w", delete=False) as handle:
+            tmp = Path(handle.name)
+            try:
+                json.dump(payload, handle)
+                handle.flush()
+                tmp.replace(_cache_path(repository.id))
+            finally:
+                tmp.unlink(missing_ok=True)
 
 
 def repository_statistics_from_borg_info(output: str) -> dict[str, int | None]:
@@ -53,12 +108,14 @@ def store_repository_statistics(
         # Existing dashboards use size_bytes as the closest physical/storage value:
         # local filesystem usage for managed repositories, Borg's repository-wide
         # deduplicated compressed data for remote repositories.
-        if filesystem_size is not None:
+        if repository.storage_path and filesystem_size is not None:
             repository.size_bytes = max(0, int(filesystem_size))
         elif deduplicated_size is not None:
             repository.size_bytes = max(0, int(deduplicated_size))
         repository.size_checked_at = datetime.now(timezone.utc)
         db.commit()
+        if not repository.storage_path and filesystem_size is not None:
+            _cache_directory_size(repository, filesystem_size)
         _stale_sizes.discard(repository_id)
         return {
             "filesystem_size": None if filesystem_size is None else max(0, int(filesystem_size)),

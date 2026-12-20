@@ -289,7 +289,31 @@ exit 1
 '''.strip()
 
 
-def external_repository_storage_command(repository: Repository) -> Command:
+# Match the managed size scanner: only logical bytes of regular files.
+# Walk on the storage server, return one tagged number and never stream file
+# names. A restricted account can refuse this independently of df and Borg.
+_REMOTE_DIRECTORY_SIZE = """
+import os, signal, stat, sys
+signal.alarm(25)
+path = sys.argv[1]
+def fail(error):
+    raise error
+if os.path.islink(path) or os.path.realpath(path) == '/':
+    sys.exit(2)
+os.chdir(path)
+if not os.path.isfile('config') or not os.path.isdir('data'):
+    sys.exit(2)
+total = 0
+for _, _, files, fd in os.fwalk('.', onerror=fail, follow_symlinks=False):
+    for name in files:
+        info = os.stat(name, dir_fd=fd, follow_symlinks=False)
+        if stat.S_ISREG(info.st_mode):
+            total += info.st_size
+print('BBM-SIZE', total)
+""".strip()
+
+
+def external_repository_storage_command(repository: Repository, *, directory_size: bool = False) -> Command:
     """Query the filesystem containing an external SSH repository.
 
     This uses a separate SSH connection rather than Borg so the remote
@@ -312,7 +336,16 @@ def external_repository_storage_command(repository: Repository) -> Command:
     if repository_path.startswith("-"):
         repository_path = "./" + repository_path
     allow_pathless_fallback = "1" if not repository_path.startswith("/") else "0"
+    if (target.username.startswith("-") or any(char in target.username + target.host + repository_path
+                                                 for char in "\x00\r\n")):
+        raise ValueError("Invalid SSH probe target")
     remote_with_path = f"df -m {shlex.quote(repository_path)}"
+    preview = remote_with_path
+    if directory_size:
+        # Never retry in the account's home directory on failure.
+        allow_pathless_fallback = "0"
+        remote_with_path = shlex.join(["python3", "-IS", "-c", _REMOTE_DIRECTORY_SIZE, repository_path])
+        preview = "repository directory size"
     payload = _payload_line(ssh_key) + _payload_line(known_hosts)
     ssh_host = f"[{target.host}]" if ":" in target.host and not target.host.startswith("[") else target.host
     destination = f"{target.username}@{ssh_host}"
@@ -323,11 +356,11 @@ def external_repository_storage_command(repository: Repository) -> Command:
         ]),
         preview=(
             f"[direkt im Manager] ssh -p {target.port} {shlex.quote(destination)} "
-            f"-- df -m {shlex.quote(target.repository_path)}"
+            f"-- {preview}"
             + (" (Fallback: df -m)" if allow_pathless_fallback == "1" else "")
         ),
         stdin_data=payload,
-        timeout_seconds=20,
+        timeout_seconds=38 if directory_size else 20,
     )
 
 

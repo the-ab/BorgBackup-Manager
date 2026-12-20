@@ -1657,6 +1657,8 @@ def test_external_repository_refresh_size_persists_successful_storage_probe(monk
         }), ""
 
     async def storage_command(command, **_kwargs):
+        if "repository directory size" in command.preview:
+            return 0, "BBM-SIZE 7654321\n", ""
         assert "df -m" in command.preview
         return 0, (
             "Filesystem 1M-blocks Used Avail Capacity Mounted on\n"
@@ -1687,6 +1689,10 @@ def test_external_repository_refresh_size_persists_successful_storage_probe(monk
         listed = client.get("/api/repositories", headers=AUTH)
 
     assert result.status_code == 200, result.text
+    assert result.json()["filesystem_size_bytes"] == 7654321
+    measured = next(item for item in listed.json() if item["id"] == created["id"])
+    assert measured["filesystem_size_bytes"] == 7654321 and not measured["filesystem_size_stale"]
+    assert measured["deduplicated_size_bytes"] == 1234567
     assert result.json()["storage_usage"]["percent"] == 79.0
     assert result.json()["storage_usage"]["guard_enabled"] is False
     assert listed.status_code == 200, listed.text

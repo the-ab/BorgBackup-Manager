@@ -1512,13 +1512,18 @@ function renderRepos() {
     const errorInfo = repo.validation_error
       ? `<small class="repository-error-summary">${esc(repo.validation_error)} ${detailsButton}</small>` : '';
     const hasBorgStats = [repo.original_size_bytes, repo.compressed_size_bytes, repo.deduplicated_size_bytes].some((value) => value != null);
+    const filesystemBytes = repo.managed ? repo.size_bytes : repo.filesystem_size_bytes;
+    const unavailable = currentLanguage() === 'en' ? 'Unavailable' : 'nicht ermittelbar';
+    const oldMeasurement = repo.filesystem_size_stale && repo.filesystem_checked_at
+      ? `<small class="warning-text">${currentLanguage() === 'en' ? 'Outdated' : 'Veraltet'} · ${esc(formatDate(repo.filesystem_checked_at))}</small>`
+      : '';
     const sizeRows = [
       `<span><small>Original</small><b>${formatBytes(repo.original_size_bytes)}</b></span>`,
       `<span><small>Dedupliziert</small><b>${formatBytes(repo.deduplicated_size_bytes)}</b></span>`,
       `<span><small>Komprimiert</small><b>${formatBytes(repo.compressed_size_bytes)}</b></span>`,
-      repo.managed ? `<span><small>Dateisystem</small><b>${formatBytes(repo.size_bytes)}</b></span>` : '',
+      `<span><small>${currentLanguage() === 'en' ? 'Filesystem' : 'Dateisystem'}</small><b>${filesystemBytes == null ? unavailable : formatBytes(filesystemBytes)}${oldMeasurement}</b></span>`,
     ].filter(Boolean).join('');
-    const sizeInfo = hasBorgStats || (repo.managed && repo.size_bytes != null)
+    const sizeInfo = hasBorgStats || filesystemBytes != null || !repo.managed
       ? `<div class="repository-size-grid">${sizeRows}</div><small>${repo.size_stale ? (currentLanguage() === 'en' ? 'Outdated · ' : 'Veraltet · ') : ''}${repo.size_checked_at ? `Stand ${esc(formatDate(repo.size_checked_at))}` : 'noch nicht aktualisiert'}</small>`
       : `<span>nicht berechnet</span><small>Borg-Statistik${repo.managed ? ' und Dateisystembelegung' : ''}</small>`;
     const repositoryMissing = Boolean(repo.managed && repo.initialized && !repo.repository_present);

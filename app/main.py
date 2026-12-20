@@ -182,6 +182,7 @@ from app.schemas import (
 )
 from app.repository_sizes import (
     managed_repository_filesystem_size, repository_statistics_from_borg_info, size_is_stale,
+    directory_measurement, discard_directory_size,
     store_repository_statistics,
 )
 from app.run_logs import available_run_log_ids, cleanup_orphan_run_logs, delete_run_log, read_run_log, read_run_log_delta, run_log_path, run_log_storage_bytes
@@ -233,7 +234,7 @@ from app.service import (
     queue_repository_action,
     queue_repository_archive_refresh,
     queue_repository_init,
-    refresh_external_repository_storage,
+    refresh_external_repository_storage, external_directory_size,
     reset_managed_repository_state,
     retry_run,
     repository_in_use,
@@ -359,6 +360,7 @@ def repo_out(
     server_version = None if row.storage_path else next(
         (version for version, executable in BORG_SERVER_EXECUTABLES.items() if executable == remote_path), None
     )
+    filesystem_bytes, filesystem_at, filesystem_stale = directory_measurement(row)
     return RepositoryOut(
         id=row.id, name=row.name, enabled=bool(row.enabled), location=row.location,
         external_ssh_addresses=[] if row.storage_path else addresses,
@@ -380,6 +382,9 @@ def repo_out(
         location_change=manager_location_change(row),
         validated_at=row.validated_at,
         size_bytes=row.size_bytes,
+        filesystem_size_bytes=filesystem_bytes,
+        filesystem_checked_at=filesystem_at,
+        filesystem_size_stale=filesystem_stale,
         original_size_bytes=row.original_size_bytes,
         compressed_size_bytes=row.compressed_size_bytes,
         deduplicated_size_bytes=row.deduplicated_size_bytes,
@@ -2724,6 +2729,8 @@ async def refresh_size(repository_id: int) -> dict:
         statistics = repository_statistics_from_borg_info(output)
     except ValueError as exc:
         raise HTTPException(400, str(exc)) from exc
+    if not managed:
+        filesystem_size = await external_directory_size(repository)
     stored = store_repository_statistics(
         repository_id,
         filesystem_size=filesystem_size,
@@ -3094,6 +3101,7 @@ def delete_repository(row_id: int):
     if key_path:
         key_path.unlink(missing_ok=True)
     delete_repository_secrets(row_id)
+    discard_directory_size(row_id)
     invalidate_archive_cache(row_id)
     sync_repository_access_assignments(); sync_schedules()
     return Response(status_code=204)
