@@ -6,27 +6,27 @@
 <meta content="width=device-width,initial-scale=1" name="viewport"/>
 <title>BorgBackup Manager</title>
 <meta content="#174c46" name="theme-color"/>
-<link href="/static/favicon.svg?v=1.5.6" rel="icon" type="image/svg+xml"/>
-<script src="/static/theme-init.js?v=1.5.6"></script>
-<link href="/static/style.css?v=1.5.6" rel="stylesheet"/>
+<link href="/static/favicon.svg?v=1.5.7" rel="icon" type="image/svg+xml"/>
+<script src="/static/theme-init.js?v=1.5.7"></script>
+<link href="/static/style.css?v=1.5.7" rel="stylesheet"/>
 </head>
 <body>
 <div class="login-shell" id="login">
 <form class="login-card" id="login-form">
-<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.5.6"/>
+<img alt="" class="brand-mark" src="/static/favicon.svg?v=1.5.7"/>
 <p class="eyebrow">BorgBackup Manager</p>
 <h1>Zentrale für deine Backups.</h1>
 <label>Benutzername<input autocomplete="username" autofocus="" id="login-username" required="" type="text"/></label>
 <label>Passwort<input autocomplete="current-password" id="login-password" required="" type="password"/></label>
 <label class="hidden" id="login-second-factor-field">2FA-Code oder Wiederherstellungscode<input autocomplete="one-time-code" id="login-second-factor" maxlength="32" type="text"/><small>Authenticator-Code oder einmaligen Wiederherstellungscode eingeben.</small></label>
 <button type="submit">Verwaltung öffnen</button>
-<p class="login-version">Version <b id="login-version">v1.5.6</b></p>
+<p class="login-version">Version <b id="login-version">v1.5.7</b></p>
 <p class="error" id="login-error"></p>
 </form>
 </div>
 <div class="app-shell hidden" id="app">
 <aside>
-<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.5.6"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
+<div class="brand"><img alt="" class="brand-mark small" src="/static/favicon.svg?v=1.5.7"/><span>Borg<br/><b>Manager</b></span><button aria-controls="main-navigation" aria-expanded="false" class="mobile-nav-toggle" id="mobile-nav-toggle" type="button">Menü</button></div>
 <nav id="main-navigation">
 <span class="nav-label">Betrieb</span>
 <button class="active" data-view="dashboard">Übersicht</button>
@@ -144,7 +144,7 @@
 <input name="import_directory" type="hidden"/>
 <div class="repository-form-grid basics">
 <label>Name<input name="name" placeholder="NAS Hauptspeicher" required=""/></label>
-<label>Typ<select name="managed"><option value="true">Verwaltet – neues Repository im eingebundenen Speicher</option><option value="false">Extern – vorhandenes Borg-Repository hinzufügen</option></select></label>
+<label>Typ<select name="managed"><option value="true">Verwaltet – neues Repository im eingebundenen Speicher</option><option value="false">Extern – SSH-Ziel oder bestehendes Repository</option></select></label>
 <label>Verschlüsselung<select name="encryption_mode">
 <option value="repokey-blake2">repokey-blake2 – verschlüsselt, Schlüssel im Repository</option>
 <option value="repokey">repokey – verschlüsselt, SHA-256</option>
@@ -169,10 +169,10 @@
 <div class="hidden repository-external-fields" id="repo-external-fields">
 <div class="warning hidden" id="repo-conversion">
 <p>Nur die Verbindung wird umgestellt. Die Daten bleiben am bisherigen Ort. Die bisherige Freigabe am Manager entfällt. Jobs, Zeitpläne und Protokolle bleiben erhalten.</p>
-<p>Danach den öffentlichen Schlüssel auf dem Server hinterlegen, den Fingerprint vergleichen und die Verbindung prüfen. Bei Bedarf den neuen Standort für Manager und Geräte separat bestätigen.</p>
-<label class="check"><input name="convert_to_external" type="checkbox" disabled/> Ich bestätige den Wechsel auf dasselbe Repository über SSH.</label>
+<p>Danach den öffentlichen Schlüssel hinterlegen und den Fingerprint vergleichen. Bei vorhandenen Archiven die Verbindung prüfen. Für einen leeren Ordner die Neuanlage separat bestätigen.</p>
+<label class="check"><input name="convert_to_external" type="checkbox" disabled/> Ich bestätige die Umstellung auf dieses SSH-Ziel.</label>
 </div>
-<label>URL des vorhandenen Borg-Repositorys<input name="location" placeholder="ssh://u123456@u123456.your-storagebox.de:23/./borg-repository"/></label>
+<label>URL des Borg-Repositorys<input name="location" placeholder="ssh://u123456@u123456.your-storagebox.de:23/./borg-repository"/></label>
 <label>Weitere SSH-Adressen für Geräte<textarea name="external_ssh_addresses" rows="3" spellcheck="false" autocomplete="off" placeholder="nas.example.org:2222&#10;[2001:db8::8]" aria-describedby="repo-device-routes-help"></textarea></label>
 <p class="hint" id="repo-device-routes-help">Eine Adresse desselben SSH-Servers pro Zeile. Ohne Port gilt der Port der Repository-URL. Die Auswahl erfolgt beim Gerät oder im Backup-Job. Der Manager verwendet die URL und prüft denselben Hostschlüssel.</p>
 <div id="repo-device-assignments" class="hint hidden"></div>
@@ -184,6 +184,7 @@
 </select></label>
 <p class="hint" id="repo-borg-server-version-help">Beim Standard wählt der Server seine voreingestellte Version. Nach einer Änderung die Verbindung prüfen.</p>
 <p class="notice">„Hinzufügen“ initialisiert oder überschreibt das externe Repository nicht. Der Manager speichert ausschließlich die Verbindungskonfiguration und öffnet das vorhandene Repository später mit <code>borg info</code>/<code>borg list</code>.</p>
+<p class="hint">Für einen leeren SSH-Ordner nach dem Speichern „SSH-Ziel initialisieren“ wählen. Vorher prüfen, ob der richtige Speicher eingehängt ist.</p>
 <div class="repository-form-grid ssh-options">
 <label class="check"><input checked="" name="generate_external_ssh_key" type="checkbox"/> Eigenen Ed25519-Schlüssel im Manager erzeugen</label>
 <label class="check"><input checked="" name="scan_external_host_key" type="checkbox"/> SSH-Hostkey direkt vom Manager abrufen</label>
@@ -633,6 +634,6 @@
 </dialog>
 </main>
 </div>
-<script src="/static/i18n.js?v=1.5.6"></script><script src="/static/app.js?v=1.5.6"></script>
+<script src="/static/i18n.js?v=1.5.7"></script><script src="/static/app.js?v=1.5.7"></script>
 </body>
 </html>

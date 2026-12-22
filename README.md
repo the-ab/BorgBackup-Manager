@@ -1,8 +1,8 @@
-# BorgBackup Manager 1.5.6
+# BorgBackup Manager 1.5.7
 
-**Updating to 1.5.6**
+**Updating to 1.5.7**
 
-The backup job editor shows repository IDs next to names. The job overview and dashboard show both job and repository IDs below the corresponding names. Navigation and input reset the idle timer in an open tab. Automatic polling does not extend the session. The absolute session lifetime still applies. Reload the web UI once in open tabs after updating. Existing installations need no new Compose variables for these changes.
+After saving an external repository or switching to SSH, administrators can choose **Initialize SSH target** to create a new Borg repository in an empty directory. Use **Test connection** for existing archives. Reload open tabs after updating. No new Compose variables are required.
 
 Each release pairs an update ZIP with a prebuilt GHCR image from the same commit.
 
@@ -23,7 +23,7 @@ German documentation is available in [`README.de.md`](README.de.md). Installatio
 - Managed-repository service: integrated OpenSSH with restricted `borg serve`
 - Persistent application data: `/docker_data/borgbackup-manager/data` by default
 - Persistent managed repositories: `/docker_data/borgbackup-manager/repositories` by default
-- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.5.6`
+- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.5.7`
 - Local source build: `borgbackup-manager:latest`
 - Default timezone: `Europe/Berlin`
 - Container name: `borgbackup-manager`
@@ -46,7 +46,7 @@ BorgBackup-Manager/
 Only the ZIP filename contains the version, for example:
 
 ```text
-BorgBackup-Manager-1.5.6.zip
+BorgBackup-Manager-1.5.7.zip
 ```
 
 The documentation naming convention is:
@@ -225,6 +225,13 @@ If the same repository is available over SSH, choose **Edit → Type → Externa
 Authorize the manager's public SSH key on the server and compare the fingerprint with the server's fingerprint. Run **Test connection**. If Borg reports a relocation, verify both paths and confirm the change separately for the manager and each device. Backups require a successful connection test.
 
 ### External repositories
+
+1. Create an empty directory on the SSH server. If storage is on a separate mount, verify it first. Under **Repositories**, edit or add a record, select **External** and save an absolute URL such as `ssh://backup@nas.example:22/srv/backup/server01`. Switching keeps the internal ID, jobs, schedules and run history.
+2. Install the public key and independently verify the SSH fingerprint. For existing archives, choose **Test connection**. Saving and testing never create a repository.
+3. To start fresh, choose **Initialize SSH target**. Check the target, mount, free space and encryption before confirming. Cancel if the intended storage is offline. BBM checks the directory again at execution time, initializes the repository and verifies access. The new Borg ID starts without old archives. Existing schedules can now write to this target.
+4. Use **Backup jobs → More → Connection** to check device access. Back up the new Borg key and passphrase separately for encrypted repositories.
+
+Creation requires an existing empty writable directory without symbolic links, Python 3 and SSH command access. Hidden files count. For restricted accounts, relative paths and keyfile modes, create the repository separately and attach it. Keep existing SSH restrictions in place.
 
 External repositories are addressed by a Borg repository URL. The manager supports SSH host-key verification, repository passphrases, keyfiles and additional safe environment settings. Dangerous process-control variables such as `PATH`, `HOME`, `PYTHONPATH`, `LD_PRELOAD` and `SSH_AUTH_SOCK` are rejected.
 
@@ -474,7 +481,7 @@ Two separate deployment paths are provided.
 
 ```bash
 cd /opt
-unzip /path/BorgBackup-Manager-1.5.6.zip
+unzip /path/BorgBackup-Manager-1.5.7.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh recovery.sh restore-backup.sh
 bash install.sh
@@ -522,7 +529,7 @@ docker compose up -d
 
 `/data/exports` remains reserved for temporary TAR.GZ downloads; real mounts are kept separately below `/archive-mounts` and propagated to the host path.
 
-The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.5.6` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
+The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.5.7` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
 
 Default endpoints and paths:
 
@@ -532,23 +539,23 @@ Repository SSH:  SERVER:2222
 Data:            /docker_data/borgbackup-manager/data
 Repositories:    /docker_data/borgbackup-manager/repositories
 Local build:     borgbackup-manager:latest
-GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.5.6
+GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.5.7
 Container:       borgbackup-manager
 ```
 
 ## Update
 
-BorgBackup Manager v1.5.6 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
+BorgBackup Manager v1.5.7 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
 
 Before updating from v1.3.5, create and verify a fresh encrypted manager backup, verify the release ZIP and SHA-256 file, then run the normal updater. A separate database cleanup or manual table removal is not required for a normally running v1.3.5 installation:
 
 ```bash
 bash update.sh \
-  --file updates/BorgBackup-Manager-1.5.6.zip \
+  --file updates/BorgBackup-Manager-1.5.7.zip \
   --sha256 <SHA-256>
 ```
 
-An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.5.6 installation and restore a supported manager backup created by v1.3.5 or newer. v1.5.6 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
+An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.5.7 installation and restore a supported manager backup created by v1.3.5 or newer. v1.5.7 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
 
 ## Recovery
 

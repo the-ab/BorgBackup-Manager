@@ -536,7 +536,7 @@ def test_repository_workspace_is_stacked_responsive_and_distinguishes_add_from_c
 
     assert 'class="repositories-stack"' in html
     assert html.index('id="repo-form"') < html.index('id="repo-list"')
-    assert 'Extern – vorhandenes Borg-Repository hinzufügen' in html
+    assert 'Extern – SSH-Ziel oder bestehendes Repository' in html
     assert '„Hinzufügen“ initialisiert oder überschreibt das externe Repository nicht.' in html
     assert "$('#repo-submit').textContent = 'Repository hinzufügen'" in javascript
     assert "$('#repo-submit').textContent = 'Repository erstellen'" in javascript

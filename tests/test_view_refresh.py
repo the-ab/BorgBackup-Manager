@@ -34,7 +34,21 @@ vm.runInContext(part("function renderRepos()", "function showRepositoryDiagnosti
 const visible = () => {ctx.renderRepos(); return table.innerHTML.includes("testRepository:14:true")};
 (async()=>{
   assert.equal(visible(),false);
+  const canInit = () => {ctx.renderRepos(); return table.innerHTML.includes("initRepository:14:true")};
+  assert.equal(canInit(),false);
+  repo.location=change.location;
+  assert.equal(canInit(),true);
+  repo.validated_at="2026-01-01";
+  assert.equal(canInit(),false);
+  repo.validated_at=null;
+  repo.initialized=true;
+  assert.equal(canInit(),false);
+  repo.initialized=false;
+  ctx.state.currentUser.role="user";
+  assert.equal(canInit(),false);
+  ctx.state.currentUser.role="admin";
   repo.location_change=change;
+  assert.equal(canInit(),false);
   ctx.state.currentUser.role="user";
   assert.equal(visible(),false);
   await ctx.testRepository(14,true);

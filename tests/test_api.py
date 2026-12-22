@@ -4208,3 +4208,41 @@ def test_restore_to_existing_device_without_backup_job(monkeypatch, tmp_path):
             assert db.get(Job, job_id).host_id == source_id
             assert db.scalar(select(Job.id).where(Job.host_id == target_id)) is None
             assert db.scalar(select(HostRepositoryAccess.id).where(HostRepositoryAccess.host_id == target_id)) is None
+
+
+def test_separate_ssh_init_requires_fresh_admin_approval(monkeypatch):
+    async def preview(repository_id, command):
+        return 0, '{"directory":"2:3","mount":"/srv","free":2000}', ""
+
+    queued = []
+    def record(repository_id, *, ssh_approval):
+        with SessionLocal() as db:
+            service.ssh_init_command(db.get(Repository, repository_id), ssh_approval)
+        queued.append(repository_id)
+        return 123
+
+    monkeypatch.setattr(main_module, "execute_interactive", preview)
+    with TestClient(app) as client:
+        fields = dict(name="new-ssh-target", managed=False, location="ssh://backup@example.org:22/srv/empty",
+                      encryption_mode="none", generate_external_ssh_key=True,
+                      external_known_hosts="example.org ssh-ed25519 AAAAC3NzaC1lZDI1NTE5AAAAIEUdWrG3dnKa9pj3X6CSpTSHZ2jwzp1UgSyGgtyY+XJf")
+        response = client.post("/api/repositories", headers=AUTH, json=fields)
+        assert response.status_code == 201
+        rid = response.json()["id"]
+        url = f"/api/repositories/{rid}/init-ssh"
+        assert client.post(f"/api/repositories/{rid}/init", headers=AUTH).status_code == 400
+        assert client.post(url + "/preview", headers=BROWSER).status_code in (401, 403)
+        monkeypatch.setattr(main_module, "queue_repository_init", record)
+        result = client.post(url + "/preview", headers=AUTH)
+        assert result.status_code == 200 and not queued
+        approval = {k: result.json()[k] for k in ("snapshot", "directory")}
+        assert client.post(url, headers=AUTH, json=approval).status_code == 422
+        assert client.post(url, headers=AUTH, json=dict(approval, confirmed=False)).status_code == 400
+        approval["confirmed"] = True
+        assert client.post(url, headers=BROWSER, json=approval).status_code in (401, 403)
+        assert not queued
+        assert client.post(url, headers=AUTH, json=approval).json() == {"run_id": 123}
+        assert queued == [rid]
+        with SessionLocal() as db:
+            db.delete(db.get(Repository, rid))
+            db.commit()

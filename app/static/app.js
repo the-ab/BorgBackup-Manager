@@ -898,7 +898,7 @@ async function loadHelpLanguage(language = currentLanguage()) {
   container.className = 'help-fragment-loading';
   container.textContent = normalized === 'en' ? 'Loading manual …' : 'Anleitung wird geladen …';
   try {
-    const response = await fetch(`/static/help.${normalized}.html?v=1.5.6`);
+    const response = await fetch(`/static/help.${normalized}.html?v=1.5.7`);
     if (!response.ok) throw new Error(`HTTP ${response.status}`);
     container.innerHTML = await response.text();
     container.className = '';
@@ -1544,7 +1544,10 @@ function renderRepos() {
       ? repositoryMissing
         ? `<button class="danger ghost" title="Nur verwenden, wenn das Repository tatsächlich gelöscht wurde – nicht bei einem nur ausgehängten Mount." ${bbmAction('resetRepositoryState', repo.id)}>Zurücksetzen</button>`
         : `<button class="secondary" ${bbmAction('initRepository', repo.id)} ${repo.enabled ? '' : 'disabled'}>Initialisieren</button>`
-      : '';
+      : !repo.managed && repo.enabled && !repo.initialized && !repo.validated_at && !repo.location_change
+          && repo.location?.startsWith('ssh://') && state.currentUser?.role === 'admin'
+        ? `<button type="button" class="secondary" ${bbmAction('initRepository', repo.id, true)}>SSH-Ziel initialisieren</button>`
+        : '';
     const locationButton = repo.enabled && repo.location_change && state.currentUser?.role === 'admin'
       ? `<button type="button" class="secondary" ${bbmAction('testRepository', repo.id, true)}>Standort für Manager bestätigen</button>` : '';
     const cacheButton = state.currentUser?.role === 'admin'
@@ -3027,10 +3030,37 @@ async function resetRepositoryState(id) {
 }
 
 
-async function initRepository(id) {
-  const release = markButtonBusy(actionButton(), 'Wird gestartet …');
+async function initRepository(id, external = false) {
+  const english = currentLanguage() === 'en';
+  const release = markButtonBusy(actionButton(), english ? 'Checking …' : 'Wird geprüft …');
   try {
-    const result = await api(`/repositories/${id}/init`, {method: 'POST'});
+    let path = `/repositories/${id}/init`;
+    const request = {method: 'POST'};
+    if (external) {
+      if (state.currentUser?.role !== 'admin') return;
+      path += '-ssh';
+      const target = await api(`${path}/preview`, {method: 'POST'});
+      const warning = [
+        english ? `Create a new Borg repository for #${id} “${target.name}”?`
+                : `Neues Borg-Repository für #${id} „${target.name}“ anlegen?`,
+        '',
+        target.location,
+        `SSH · ${target.fingerprint}`,
+        `Mount · ${target.mount} · ${formatBytes(target.free)} ${english ? 'free' : 'frei'}`,
+        `${english ? 'Encryption' : 'Verschlüsselung'} · ${target.encryption_mode}`,
+        '',
+        english ? 'The directory is empty. Check the mount and fingerprint. If storage is offline, cancel.'
+                : 'Der Ordner ist leer. Mount und Fingerprint prüfen. Bei ausgefallenem Speicher abbrechen.',
+        english ? 'This creates a new Borg ID without old archives. Existing jobs and schedules will use this target.'
+                : 'Es entsteht eine neue Borg-ID ohne alte Archive. Bestehende Jobs und Zeitpläne verwenden dieses Ziel.',
+      ];
+      if (target.encryption_mode === 'none') {
+        warning.push(english ? 'Backups will be unencrypted.' : 'Backups werden unverschlüsselt gespeichert.');
+      }
+      if (!confirm(warning.join('\n'))) return;
+      request.body = JSON.stringify({confirmed: true, directory: target.directory, snapshot: target.snapshot});
+    }
+    const result = await api(path, request);
     await refreshAreas(['dashboard', 'runs', 'repositories'], `Initialisierung #${result.run_id} wurde angenommen …`);
     watchRunCompletion(result.run_id, {areas: ['dashboard', 'runs', 'repositories'], repositoryId: id, refreshArchives: true});
     toast(`Initialisierung #${result.run_id} gestartet`);
@@ -6208,6 +6238,7 @@ document.addEventListener('bbm-language-changed', (event) => {
   dateFormatter = createDateFormatter();
   loadHelpLanguage(event.detail?.language || currentLanguage());
   if (state.archiveData) renderArchives();
+  if (hashView() === 'repositories') renderRepos();
   if (hashView() === 'releases') loadReleaseNotes();
 });
 

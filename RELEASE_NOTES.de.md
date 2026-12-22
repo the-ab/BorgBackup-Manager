@@ -1,5 +1,11 @@
 # Release Notes
 
+## v1.5.7 — Leere SSH-Ziele initialisieren
+
+Nach dem Speichern oder Umstellen eines externen Repositorys können Administratoren mit **SSH-Ziel initialisieren** ein neues Borg-Repository in einem leeren Ordner anlegen. Für vorhandene Archive weiterhin **Verbindung prüfen** wählen. Nach dem Update offene Tabs einmal neu laden. Keine neuen Compose-Variablen erforderlich.
+
+BBM prüft den leeren Ordner vor der Bestätigung und beim Start. Ein belegtes oder ausgetauschtes Ziel wird abgewiesen. Die neue Borg-ID übernimmt keine Archive. Die BBM-ID, Jobs und Zeitpläne bleiben erhalten.
+
 ## v1.5.6 — Repository- und Job-IDs, Speicherhinweise und aktive Sitzungen
 
 - Beim Anzeigen und Kopieren des öffentlichen Manager-Schlüssels ersetzt die Repository-ID den Platzhalter in `bbm-repository-new`. Das gilt auch für bestehende und von „Verwaltet“ auf „Extern“ umgestellte Repositories.

@@ -1,6 +1,6 @@
 <article class="panel help-guide" data-i18n-skip>
   <header class="help-hero">
-    <div><p class="eyebrow">Betriebshandbuch</p><h2>BorgBackup Manager vollständig bedienen</h2><p>Diese Anleitung beschreibt den vollständigen Funktionsumfang von Version 1.5.6 – von Installation und Anmeldung über Geräte, Repositories, Jobs und Zeitpläne bis zu Archivverwaltung, Wiederherstellung, Benutzerrechten und Diagnose.</p></div>
+    <div><p class="eyebrow">Betriebshandbuch</p><h2>BorgBackup Manager vollständig bedienen</h2><p>Diese Anleitung beschreibt den vollständigen Funktionsumfang von Version 1.5.7 – von Installation und Anmeldung über Geräte, Repositories, Jobs und Zeitpläne bis zu Archivverwaltung, Wiederherstellung, Benutzerrechten und Diagnose.</p></div>
     <div class="help-version">Debian 13 · Borg 1.2–1.4 · Europe/Berlin</div>
   </header>
   <nav class="help-toc" aria-label="Inhaltsübersicht">
@@ -43,6 +43,7 @@
   </section>
 
   <section id="help-repositories" class="help-section"><h3>5. Repositories</h3>
+    <p>Für ein neues Repository ein leeres Verzeichnis auf dem SSH-Server vorbereiten und eine absolute SSH-URL speichern. Nach Schlüssel- und Fingerprintprüfung <b>SSH-Ziel initialisieren</b> wählen. Ziel, Mount und Verschlüsselung vor dem Bestätigen prüfen. Die neue Borg-ID startet ohne alte Archive. Jobs und Zeitpläne bleiben zugeordnet. Mit vorhandenen Archiven <b>Verbindung prüfen</b> wählen. Die Neuanlage erfordert Python 3 und SSH-Befehlszugriff. Keyfile-Repositorys separat anlegen.</p>
     <p>„Dateisystem“ zeigt bei externen Repositories die Summe der logischen Dateigrößen im Repository ohne symbolische Links. Die Messung beim Aktualisieren der Größe benötigt Python 3 und die Erlaubnis, Befehle über SSH auszuführen. Bei eingeschränkten Zugängen bleiben Borg-Statistiken verfügbar. BBM kennzeichnet alte Messwerte oder zeigt „nicht ermittelbar“ an. Die Messung endet nach 25 Sekunden. Für diese Anzeige keine SSH-Beschränkungen aufheben.</p>
     <p>Unter <b>Repositories → Bearbeiten → SSH-Endpunkt für Backups</b> kann jedes verwaltete Repository eine eigene Adresse desselben Managers verwenden. Das Feld akzeptiert eine IP-Adresse oder einen DNS-Namen, optional mit Port, etwa <code>backup.example.org:2222</code> oder <code>[2001:db8::8]</code>. Ohne Port gilt der konfigurierte Repository-SSH-Port. Ein leeres Feld verwendet die Standardadresse. Der Job-Verbindungstest folgt dieser Route. Die Borg-Adresse, der erwartete Hostschlüssel, lokale Manager-Zugriffe und der Restore-Endpunkt bleiben unverändert.</p>
     <p>Für dasselbe Repository auf einem externen SSH-Server unter <b>Bearbeiten → Typ → Extern</b> die vorhandene SSH-URL mit Benutzer und Pfad eintragen und den Wechsel bestätigen. Zuerst laufende und wartende Aktionen abschließen und Archive aushängen. BBM ändert nur die Zuordnung und beendet die bisherige lokale SSH-Freigabe. Die Daten bleiben am bisherigen Ort. Die Umstellung kopiert keine Archive. Jobs, Zeitpläne, Protokolle und gespeicherte Borg-Schlüssel bleiben erhalten. Ein direkter Wechsel zurück ist nicht vorgesehen.</p>
