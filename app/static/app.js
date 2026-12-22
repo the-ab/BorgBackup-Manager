@@ -1544,7 +1544,7 @@ function renderRepos() {
       ? repositoryMissing
         ? `<button class="danger ghost" title="Nur verwenden, wenn das Repository tatsächlich gelöscht wurde – nicht bei einem nur ausgehängten Mount." ${bbmAction('resetRepositoryState', repo.id)}>Zurücksetzen</button>`
         : `<button class="secondary" ${bbmAction('initRepository', repo.id)} ${repo.enabled ? '' : 'disabled'}>Initialisieren</button>`
-      : !repo.managed && repo.enabled && !repo.initialized && !repo.location_change
+      : !repo.managed && repo.enabled && !repo.initialized && !repo.validated_at && !repo.location_change
           && repo.location.startsWith('ssh://') && state.currentUser?.role === 'admin'
         ? `<button type="button" class="secondary" ${bbmAction('initRepository', repo.id, true)}>SSH-Ziel initialisieren</button>`
         : '';

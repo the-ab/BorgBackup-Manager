@@ -2,6 +2,8 @@
   'use strict';
 
   const exact = {
+      "Bereits geprüftes Ziel. Speicher und Verbindung prüfen, statt es neu anzulegen.": "Previously verified target. Check storage and connectivity before proceeding.",
+      "BORG_NEW_PASSPHRASE ist zur Initialisierung nicht zulässig.": "BORG_NEW_PASSPHRASE is not allowed during initialization.",
       "Für einen leeren SSH-Ordner nach dem Speichern „SSH-Ziel initialisieren“ wählen. Vorher prüfen, ob der richtige Speicher eingehängt ist.": "For an empty SSH directory, save first and choose “Initialize SSH target”. Check that the right storage is mounted.",
       "SSH-Ziel initialisieren": "Initialize SSH target",
       "Nur aktive, noch nicht initialisierte externe SSH-Ziele können angelegt werden.": "Only enabled, uninitialized external SSH targets can be created.",

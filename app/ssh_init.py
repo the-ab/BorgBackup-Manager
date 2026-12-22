@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 from pydantic import BaseModel, ConfigDict, Field, StrictBool
 
-from app.external_repository import storage_probe_target_from_location
+from app.external_repository import ExternalStorageProbeTarget, storage_probe_target_from_location
 from app.models import Repository
 from app.runner import Command, repository_access_command
 from app.vault import get_repository_secret
@@ -58,9 +58,11 @@ except OSError:
 """.strip()
 
 
-def _target(repository: Repository):
+def _target(repository: Repository) -> ExternalStorageProbeTarget:
     if repository.storage_path or not repository.enabled or repository.initialized:
         raise ValueError("Nur aktive, noch nicht initialisierte externe SSH-Ziele können angelegt werden.")
+    if repository.validated_at is not None:
+        raise ValueError("Bereits geprüftes Ziel. Speicher und Verbindung prüfen, statt es neu anzulegen.")
     location = repository.location
     url = urlsplit(location)
     target = storage_probe_target_from_location(location)
@@ -83,7 +85,10 @@ def _target(repository: Repository):
         "none", "repokey", "repokey-blake2", "authenticated", "authenticated-blake2",
     }:
         raise ValueError("Keyfile-Ziele bitte separat anlegen und als bestehendes Repository einbinden.")
-    if repository.encryption_mode != "none" and not get_repository_secret(repository, "passphrase"):
+    secret = get_repository_secret(repository, "passphrase")
+    if repository.encryption_mode == "none" and secret is not None:
+        raise ValueError("Unencrypted repositories cannot use a passphrase")
+    if repository.encryption_mode != "none" and not secret:
         raise ValueError("Zuerst eine Passphrase für dieses Repository speichern.")
     return target
 
@@ -105,7 +110,10 @@ def _command(repository: Repository, script: str, args: list[str], label: str, t
     # BORG_RSH is built solely by the manager's credential wrapper. Pass all
     # destination data separately, never interpolate it into a shell program.
     command = repository_access_command(repository, ["sh", "-c", script, "--", *args])
-    if not command.stdin_data or (command.env or {}).get("BORG_REMOTE_PATH", "borg") not in {
+    env = command.env or {}
+    if "BORG_NEW_PASSPHRASE" in env:
+        raise ValueError("BORG_NEW_PASSPHRASE ist zur Initialisierung nicht zulässig.")
+    if not command.stdin_data or env.get("BORG_REMOTE_PATH", "borg") not in {
         "borg", "borg-1.2", "borg-1.4",
     }:
         raise ValueError("SSH-Zugang und Borg-Serverversion prüfen.")

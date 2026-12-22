@@ -2938,6 +2938,8 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
                 or next_fingerprint != previous_external_fingerprint
             )
             row.location = next_location
+            if next_location != previous_location:
+                row.validated_at = None
             if connection_changed:
                 row.external_storage_total_bytes = None
                 row.external_storage_used_bytes = None
