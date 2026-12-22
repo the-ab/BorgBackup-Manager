@@ -1,6 +1,6 @@
 <article class="panel help-guide" data-i18n-skip>
   <header class="help-hero">
-    <div><p class="eyebrow">Operations manual</p><h2>Using BorgBackup Manager</h2><p>This manual covers all features in version 1.5.6, from installation and sign-in through devices, repositories, jobs and schedules to archive management, restore, user permissions and diagnostics.</p></div>
+    <div><p class="eyebrow">Operations manual</p><h2>Using BorgBackup Manager</h2><p>This manual covers all features in version 1.5.7, from installation and sign-in through devices, repositories, jobs and schedules to archive management, restore, user permissions and diagnostics.</p></div>
     <div class="help-version">Debian 13 · Borg 1.2–1.4 · Europe/Berlin</div>
   </header>
   <nav class="help-toc" aria-label="Table of contents">
@@ -43,6 +43,7 @@
   </section>
 
   <section id="help-repositories" class="help-section"><h3>5. Repositories</h3>
+    <p>For a new repository, prepare an empty directory on the SSH server and save an absolute SSH URL. Verify the key and fingerprint, then choose <b>Initialize SSH target</b>. Check the target, mount and encryption before confirming. The new Borg ID starts without old archives. Jobs and schedules stay assigned. Use <b>Test connection</b> for existing archives. Creation requires Python 3 and SSH command access. Create keyfile repositories separately.</p>
     <p>For external repositories, File system reports the sum of logical file sizes in the repository, skipping symbolic links. Measuring it during a size refresh requires Python 3 and SSH command access. Borg statistics remain available on restricted accounts. BBM flags old readings or indicates that no value is available. The scan has a 25-second limit. Keep existing SSH restrictions in place.</p>
     <p>In <b>Repositories → Edit → Backup SSH endpoint</b>, each managed repository can use a separate address of the same manager. Enter an IP address or DNS name with an optional port, such as <code>backup.example.org:2222</code> or <code>[2001:db8::8]</code>. Omitting the port uses the configured repository SSH port. A blank field selects the default address. Job connection tests follow this route. The Borg location, pinned key, local manager access and restore endpoint stay unchanged.</p>
     <p>If the same repository is available over SSH, choose <b>Edit → Type → External</b>, enter the existing SSH URL with username and path, and confirm the switch. Finish queued and active operations and unmount archives first. BBM changes the mapping and revokes the former local SSH access. The files stay in place. No archives are copied. Jobs, schedules, logs and stored Borg keys are retained. There is no direct switch back.</p>

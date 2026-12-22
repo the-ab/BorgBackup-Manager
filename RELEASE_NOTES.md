@@ -1,5 +1,11 @@
 # Release Notes
 
+## v1.5.7 — Initialize empty SSH targets
+
+After saving an external repository or switching to SSH, administrators can choose **Initialize SSH target** to create a new Borg repository in an empty directory. Use **Test connection** for existing archives. Reload open tabs after updating. No new Compose variables are required.
+
+BBM checks the empty directory before confirmation and again when the action starts. It rejects occupied or replaced targets. The new Borg ID starts without old archives. The BBM ID, jobs and schedules stay in place.
+
 ## v1.5.6 — Repository and job IDs, memory diagnostics and active sessions
 
 - The manager now shows and copies its public SSH key with the repository ID in place of the `new` placeholder. This also applies to existing repositories and those converted from managed to external.
