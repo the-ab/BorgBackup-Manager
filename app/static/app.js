@@ -1545,7 +1545,7 @@ function renderRepos() {
         ? `<button class="danger ghost" title="Nur verwenden, wenn das Repository tatsächlich gelöscht wurde – nicht bei einem nur ausgehängten Mount." ${bbmAction('resetRepositoryState', repo.id)}>Zurücksetzen</button>`
         : `<button class="secondary" ${bbmAction('initRepository', repo.id)} ${repo.enabled ? '' : 'disabled'}>Initialisieren</button>`
       : !repo.managed && repo.enabled && !repo.initialized && !repo.validated_at && !repo.location_change
-          && repo.location.startsWith('ssh://') && state.currentUser?.role === 'admin'
+          && repo.location?.startsWith('ssh://') && state.currentUser?.role === 'admin'
         ? `<button type="button" class="secondary" ${bbmAction('initRepository', repo.id, true)}>SSH-Ziel initialisieren</button>`
         : '';
     const locationButton = repo.enabled && repo.location_change && state.currentUser?.role === 'admin'
@@ -6238,6 +6238,7 @@ document.addEventListener('bbm-language-changed', (event) => {
   dateFormatter = createDateFormatter();
   loadHelpLanguage(event.detail?.language || currentLanguage());
   if (state.archiveData) renderArchives();
+  if (hashView() === 'repositories') renderRepos();
   if (hashView() === 'releases') loadReleaseNotes();
 });
 
