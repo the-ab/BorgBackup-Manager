@@ -220,6 +220,7 @@ from app.request_security import (
     origin_matches_request,
     request_uses_https,
 )
+from app.ssh_init import SSHInitApproval, directory_preview, ssh_directory_command
 from app.service import (
     ActiveArchiveMountError,
     bootstrap_host_repository,
@@ -2904,10 +2905,10 @@ async def update_repository(row_id: int, data: RepositoryUpdate):
             row.deduplicated_size_bytes = row.size_checked_at = row.validated_at = None
         if db.scalar(select(Run.id).where(
             Run.repository_id == row_id,
-            Run.action.in_(["repository-test", "repository-confirm-location"]),
+            Run.action.in_(["repository-test", "repository-confirm-location", "repository-init"]),
             Run.status.in_(["queued", "running"]),
         ).limit(1)):
-            raise HTTPException(409, "Repository kann während der Verbindungsprüfung nicht geändert werden.")
+            raise HTTPException(409, "Repository kann während der Verbindungsprüfung oder Initialisierung nicht geändert werden.")
         row.name = data.name
         if data.enabled is not None:
             try:
@@ -3115,6 +3116,30 @@ def delete_repository(row_id: int):
 async def reset_repository_state(repository_id: int) -> dict:
     try:
         return await reset_managed_repository_state(repository_id)
+    except LookupError as exc:
+        raise HTTPException(404, str(exc)) from exc
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/repositories/{repository_id}/init-ssh/preview", dependencies=admin_protected)
+async def preview_ssh_initialization(repository_id: int):
+    try:
+        with SessionLocal() as db:
+            repository = db.get(Repository, repository_id)
+            if repository is None:
+                raise HTTPException(404, "Repository not found")
+            command = ssh_directory_command(repository)
+        code, output, _ = await execute_interactive(repository_id, command)
+        return directory_preview(repository, code, output)
+    except ValueError as exc:
+        raise HTTPException(400, str(exc)) from exc
+
+
+@app.post("/api/repositories/{repository_id}/init-ssh", status_code=202, dependencies=admin_protected)
+async def initialize_ssh_repository(repository_id: int, approval: SSHInitApproval):
+    try:
+        return {"run_id": queue_repository_init(repository_id, ssh_approval=approval)}
     except LookupError as exc:
         raise HTTPException(404, str(exc)) from exc
     except ValueError as exc:

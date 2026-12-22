@@ -62,6 +62,7 @@ from app.repository_state import (
 )
 from app.run_logs import RunLogWriter, append_run_log
 from app.restore_rate import publish_meter
+from app.ssh_init import SSHInitApproval, ssh_init_command
 from app.runner import (
     Command,
     CommandCancelled,
@@ -2092,8 +2093,26 @@ async def reset_managed_repository_state(repository_id: int) -> dict[str, int | 
         _release_repository_exclusive(semaphore, permits)
 
 
-async def execute_repository_init(run_id: int, repository_id: int, command: Command) -> None:
+def _finish_ssh_init(db: Session, run: Run, status: str) -> None:
+    # The same command runs borg info after init. Publish readiness with the
+    # run result, never merely because the SSH directory check succeeded.
+    repository = db.get(Repository, run.repository_id)
+    if repository and status == "success":
+        repository.initialized = True
+        repository.validation_error = repository.validation_details = None
+        repository.validated_at = datetime.now(timezone.utc)
+        repository.size_bytes = repository.original_size_bytes = None
+        repository.compressed_size_bytes = repository.deduplicated_size_bytes = None
+        repository.size_checked_at = None
+
+
+async def execute_repository_init(
+    run_id: int, repository_id: int, command: Command, *, external: bool = False,
+) -> None:
     try:
+        if external:
+            await execute_run(run_id, command, terminal_db_hook=_finish_ssh_init)
+            return
         await execute_run(run_id, command)
         try:
             with SessionLocal() as db:
@@ -2129,7 +2148,7 @@ async def execute_repository_init(run_id: int, repository_id: int, command: Comm
 
 
 
-def queue_repository_init(repository_id: int) -> int:
+def queue_repository_init(repository_id: int, *, ssh_approval: SSHInitApproval | None = None) -> int:
     with _repository_init_lock:
         if repository_id in _initializing_repositories:
             raise ValueError("Repository initialization is already running")
@@ -2145,8 +2164,15 @@ def queue_repository_init(repository_id: int) -> int:
                 if repository.storage_path and not managed_repository_present(repository):
                     raise ValueError("Repository-Managerstatus ist veraltet; das leere Repository vor der Initialisierung zurücksetzen")
                 raise ValueError("Repository ist bereits initialisiert")
-            require_initializable_managed_repository(repository)
-            command = repository_init_command(repository)
+            if ssh_approval is None:
+                require_initializable_managed_repository(repository)
+                command = repository_init_command(repository)
+            else:
+                if repository_in_use(repository_id) or db.scalar(select(Run.id).where(
+                    Run.repository_id == repository_id, Run.status.in_(["queued", "running"]),
+                ).limit(1)):
+                    raise ValueError("Repository wird noch verwendet. Laufende und wartende Aktionen zuerst beenden.")
+                command = ssh_init_command(repository, ssh_approval)
             run = Run(
                 job_id=None,
                 job_name_snapshot=None,
@@ -2162,7 +2188,9 @@ def queue_repository_init(repository_id: int) -> int:
             with _repository_init_lock:
                 _initializing_repositories.discard(repository_id)
             raise
-    task = asyncio.create_task(execute_repository_init(run_id, repository_id, command))
+    task = asyncio.create_task(execute_repository_init(
+        run_id, repository_id, command, external=ssh_approval is not None,
+    ))
     with _active_run_lock:
         _active_run_tasks[run_id] = task
     return run_id
