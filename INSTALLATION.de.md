@@ -1,8 +1,8 @@
-# Installation und Betrieb – BorgBackup Manager 1.5.7
+# Installation und Betrieb – BorgBackup Manager 1.5.8
 
-**Update auf 1.5.7**
+**Update auf 1.5.8**
 
-Nach dem Speichern oder Umstellen eines externen Repositorys können Administratoren mit **SSH-Ziel initialisieren** ein neues Borg-Repository in einem leeren Ordner anlegen. Für vorhandene Archive weiterhin **Verbindung prüfen** wählen. Nach dem Update offene Tabs einmal neu laden. Keine neuen Compose-Variablen erforderlich.
+Die Anmeldung und die Anleitung enthalten jetzt einen Hinweis zu Gewährleistung und Haftung. Beim Hochladen von Backups erklärt die WebUI, wie sie mit gleichen Dateinamen umgeht. Nach dem Update offene Tabs einmal neu laden. Keine neuen Compose-Variablen erforderlich.
 
 Die englische Standardanleitung befindet sich in `INSTALLATION.md`. Diese Datei ist die deutsche Ausgabe gemäß der einheitlichen `.de.md`-Namenskonvention.
 
@@ -17,14 +17,16 @@ Empfohlen:
 - persistenter lokaler Datenträger oder geeigneter NFS-Mount für Repositories
 - funktionierende Uhrzeit und Zeitzone
 
-Der Container selbst basiert auf Debian 13 Trixie und installiert Borg 1.4.x.
+Der Container selbst basiert auf Debian 13 Trixie und installiert Borg 1.4.x. OpenSSH stammt gezielt aus den signierten Debian-Trixie-Backports, um CVE-2026-60002 im SSH-Client zu beheben. Das Laufzeit-Image enthält nach der Paketprüfung weder pip noch dessen mitgelieferte Bibliotheken.
+
+Der Container-Build verlangt mindestens Borg 1.4.5. Aktualisiere auch Borg auf den Zielgeräten für die Wiederherstellung. Bei einer entfernten Wiederherstellung läuft `borg extract` auf dem Zielgerät. Verwende dort Borg 1.4.5 oder neuer aus der 1.x-Reihe oder ein Distributionspaket mit der [zurückportierten Sicherheitskorrektur](https://github.com/borgbackup/borg/security/advisories/GHSA-gfp8-w835-v44j). Ein Manager-Update aktualisiert die Geräte nicht.
 
 ## 2. Release entpacken
 
 Der ZIP-Dateiname enthält die Version, der enthaltene Hauptordner jedoch nicht:
 
 ```text
-BorgBackup-Manager-1.5.7.zip
+BorgBackup-Manager-1.5.8.zip
 └── BorgBackup-Manager/
 ```
 
@@ -32,7 +34,7 @@ Installation unter `/opt`:
 
 ```bash
 cd /opt
-unzip /pfad/BorgBackup-Manager-1.5.7.zip
+unzip /pfad/BorgBackup-Manager-1.5.8.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh restore-backup.sh recovery.sh
 ```
@@ -79,7 +81,7 @@ Das Skript erzeugt `.env` und die persistenten Verzeichnisse. Beim ersten Contai
 
 Passwörter werden als scrypt-Prüfwerte gespeichert. Controller-, Repository-SSH- und TLS-Privatschlüssel, Repository-Passphrasen sowie Borg-Keyfiles werden verschlüsselt in `security.db` abgelegt. `master.key` ist der einzige externe Vertrauensanker und besitzt Modus `0600`. Laufzeitdateien werden ausschließlich unter `/run/bbm-secrets` materialisiert.
 
-Beim geführten Quellcode-Build lautet der lokale Image-Name `borgbackup-manager:latest`. Das veröffentlichte Image steht als `ghcr.io/the-ab/borgbackup-manager:latest` und versionsfest als `ghcr.io/the-ab/borgbackup-manager:v1.5.7` bereit. Containername ist `borgbackup-manager`, interner Hostname `bbm`.
+Beim geführten Quellcode-Build lautet der lokale Image-Name `borgbackup-manager:latest`. Das veröffentlichte Image steht als `ghcr.io/the-ab/borgbackup-manager:latest` und versionsfest als `ghcr.io/the-ab/borgbackup-manager:v1.5.8` bereit. Containername ist `borgbackup-manager`, interner Hostname `bbm`.
 
 ### Installation ausschließlich mit dem GHCR-Image
 
@@ -113,7 +115,7 @@ docker compose ps
 docker compose logs --tail=200 borg-manager
 ```
 
-`BBM_IMAGE_TAG=latest` verwendet `ghcr.io/the-ab/borgbackup-manager:latest`. Für einen kontrollierten Versionsstand kann beispielsweise `BBM_IMAGE_TAG=v1.5.7` gesetzt werden. Ein Update des Image-Stacks erfolgt durch Anpassen des Tags beziehungsweise erneutes `docker compose pull` und danach `docker compose up -d`. Die persistenten Hostpfade bleiben dabei erhalten.
+`BBM_IMAGE_TAG=latest` verwendet `ghcr.io/the-ab/borgbackup-manager:latest`. Für einen kontrollierten Versionsstand kann beispielsweise `BBM_IMAGE_TAG=v1.5.8` gesetzt werden. Ein Update des Image-Stacks erfolgt durch Anpassen des Tags beziehungsweise erneutes `docker compose pull` und danach `docker compose up -d`. Die persistenten Hostpfade bleiben dabei erhalten.
 
 Beim ersten Start prüft der Entrypoint den Mount `/repositories` mit der konfigurierten `BBM_BORG_UID` und `BBM_BORG_GID`. Ist der Mount leer und nur wegen der automatischen Docker-Anlage `root` zugeordnet, wird ausschließlich das Stammverzeichnis auf die konfigurierte UID/GID gesetzt und für den Eigentümer lesbar, beschreibbar und betretbar gemacht. Es erfolgt ausdrücklich kein `chown -R`. Enthält das Verzeichnis bereits Daten, werden keine Eigentümer automatisch geändert. In diesem Fall müssen die Rechte oder ACLs auf dem Host passend korrigiert werden. Bei NFS mit `root_squash` ist die Berechtigung serverseitig beziehungsweise über passende numerische UID/GID zu setzen.
 
@@ -204,7 +206,7 @@ Daten- und Repository-Pfad dürfen nicht identisch sein. Die neuen Standardpfade
 
 ## 4. Bestehende v1.3.5-Installation übernehmen
 
-Direkte Updates auf v1.5.7 werden von jeder regulär gestarteten v1.3.5-Installation unterstützt. Harmlose zusätzliche Tabellen oder Spalten aus früheren Updates werden automatisch verlustfrei normalisiert. Frühere Versionen können möglicherweise nicht mehr direkt aktualisiert werden, weil historische Übergangspfade nicht Bestandteil des aktuellen Pakets sind.
+Direkte Updates auf v1.5.8 werden von jeder regulär gestarteten v1.3.5-Installation unterstützt. Vor dem Entfernen ungenutzter Tabellen oder Spalten erstellt BBM eine Sicherheitskopie, vergleicht Zeilenzahlen und Prüfsummen der übernommenen Daten und prüft die neue Datenbank. Frühere Versionen können möglicherweise nicht mehr direkt aktualisiert werden, weil historische Übergangspfade nicht Bestandteil des aktuellen Pakets sind.
 
 Für eine unterstützte Bestandsinstallation müssen `.env`, das persistente Datenverzeichnis und der Repository-Pfad unverändert weiterverwendet werden. Niemals `docker compose down -v` oder das Löschen von `/docker_data/borgbackup-manager` verwenden. Der normale Weg ist das geprüfte `update.sh`; es sichert den Zustand, bereinigt `.env`, baut das Image neu und führt bei einem fehlgeschlagenen Start soweit möglich ein Rollback aus.
 
@@ -753,7 +755,7 @@ Unter **Borg-Cache verwalten** können Manager- und Client-Zustände weiterhin u
 3. **Backup hochladen** wählen.
 4. Nach erfolgreicher Prüfung erscheint die Datei in der passenden Liste **Manager-Backups** oder **Cache-Backups**.
 
-Dateityp, Dateiname, Größe und Struktur werden geprüft, vorhandene Dateien werden nicht überschrieben und die gespeicherte Datei erhält Modus `0600`. Manager-Backups verwenden `BBM_BACKUP_MAX_FILE_BYTES` (standardmäßig 256 MiB). Für Cache-Backups gelten die separaten Grenzen `BBM_BACKUP_CACHE_MAX_FILE_BYTES` (32 GiB), `BBM_BACKUP_CACHE_MAX_UNCOMPRESSED_BYTES` (128 GiB), `BBM_BACKUP_CACHE_MAX_ENTRIES` (250000) und `BBM_BACKUP_CACHE_MAX_COMPRESSION_RATIO` (5000). Bei verschlüsselten Dateien wird die vollständige kryptografische Authentifizierung vor der Wiederherstellung mit der Passphrase durchgeführt.
+BBM prüft Dateityp, Dateiname, Größe und Struktur, lehnt bereits vergebene Dateinamen ab und speichert neue Backups mit Modus `0600`. Manager-Backups verwenden `BBM_BACKUP_MAX_FILE_BYTES` (standardmäßig 256 MiB). Für Cache-Backups gelten die separaten Grenzen `BBM_BACKUP_CACHE_MAX_FILE_BYTES` (32 GiB), `BBM_BACKUP_CACHE_MAX_UNCOMPRESSED_BYTES` (128 GiB), `BBM_BACKUP_CACHE_MAX_ENTRIES` (250000) und `BBM_BACKUP_CACHE_MAX_COMPRESSION_RATIO` (5000). Bei verschlüsselten Dateien wird die vollständige kryptografische Authentifizierung vor der Wiederherstellung mit der Passphrase durchgeführt.
 
 ### Manager-Backup in der WebUI wiederherstellen
 
@@ -860,17 +862,17 @@ Das unter **Einstellungen** konfigurierbare Aktualisierungsintervall ist nur ein
 
 ### Unterstützte Baseline
 
-v1.5.7 behält v1.3.5 als einmalige Rückwärtskompatibilitätsgrenze bei. Jede regulär gestartete v1.3.5-Installation kann direkt aktualisiert werden. Historische Updatehilfen, additive Vor-v1.3.5-Schemamigrationen, alte API-Aliase und veraltete Backupformate sind nicht mehr enthalten.
+v1.5.8 behält v1.3.5 als einmalige Rückwärtskompatibilitätsgrenze bei. Jede regulär gestartete v1.3.5-Installation kann direkt aktualisiert werden. Historische Updatehilfen, additive Vor-v1.3.5-Schemamigrationen, alte API-Aliase und veraltete Backupformate sind nicht mehr enthalten.
 
 Vor dem Update ein frisches verschlüsseltes Manager-Backup erstellen und prüfen sowie das neue ZIP mit der SHA-256-Datei verifizieren. Für eine regulär gestartete v1.3.5-Installation ist keine zusätzliche Bereinigung und kein manueller SQLite-Befehl erforderlich. Anschließend ausführen:
 
 ```bash
 bash update.sh \
-  --file updates/BorgBackup-Manager-1.5.7.zip \
+  --file updates/BorgBackup-Manager-1.5.8.zip \
   --sha256 <SHA-256>
 ```
 
-Der Updater lehnt Quellversionen unter v1.3.5 ab. Beim Start akzeptiert v1.5.7 jedes vollständige v1.3.5-Manager- und Security-Schema, erstellt geschützte Sicherheitskopien, kopiert sämtliche aktuellen Tabellen in das exakte aktuelle Schema und vergleicht Zeilenzahlen, SHA-256-Inhalte, Fremdschlüssel und SQLite-Integrität. Erst danach werden ungenutzte Zusatzobjekte wie `archive_mounts` entfernt. Fehlende aktuelle Tabellen oder Spalten kennzeichnen weiterhin einen tatsächlich älteren, nicht unterstützten Stand. Kann eine ältere Installation nicht zuerst v1.3.5 erreichen, wird v1.5.7 sauber neu installiert und ein unterstütztes Manager-Backup ab v1.3.5 wiederhergestellt.
+Der Updater lehnt Quellversionen unter v1.3.5 ab. Beim Start akzeptiert v1.5.8 jedes vollständige v1.3.5-Manager- und Security-Schema, erstellt geschützte Sicherheitskopien, kopiert sämtliche aktuellen Tabellen in das exakte aktuelle Schema und vergleicht Zeilenzahlen, SHA-256-Inhalte, Fremdschlüssel und SQLite-Integrität. Erst danach werden ungenutzte Zusatzobjekte wie `archive_mounts` entfernt. Fehlende aktuelle Tabellen oder Spalten kennzeichnen weiterhin einen tatsächlich älteren, nicht unterstützten Stand. Kann eine ältere Installation nicht zuerst v1.3.5 erreichen, wird v1.5.8 sauber neu installiert und ein unterstütztes Manager-Backup ab v1.3.5 wiederhergestellt.
 
 ## 23. Healthchecks
 
@@ -938,7 +940,7 @@ docker compose exec -T borg-manager tail -n 200 /data/logs/debug.log
 - Anwendungsdatenbanken vor dem Dateibackup konsistent dumpen oder snapshotten.
 - Keine zweite Manager-Instanz gleichzeitig auf dasselbe Repository schreiben lassen.
 
-## 27. Deinstallation ohne Datenverlust
+## 27. Container entfernen und Datenverzeichnisse behalten
 
 Container entfernen:
 
@@ -947,15 +949,7 @@ cd /opt/BorgBackup-Manager
 docker compose down
 ```
 
-Projektdateien können danach entfernt werden. Die persistenten Pfade bleiben bestehen, solange sie nicht ausdrücklich gelöscht werden.
-
-Nicht verwenden, wenn Daten erhalten bleiben sollen:
-
-```bash
-docker compose down -v
-rm -rf /docker_data/borgbackup-manager
-```
-
+Bewahre `.env` und die Verzeichnisse unter `BBM_DATA_PATH` und `BBM_REPOSITORY_PATH` auf. Prüfe vor dem Löschen von Projektdateien, wohin diese Pfade zeigen. Bei relativen Pfaden können die Daten im Projektordner liegen. Sichere sie vorab unabhängig und prüfe die Kopie.
 
 ### Checkpoint-Archive
 

@@ -1,5 +1,13 @@
 # Release Notes
 
+## v1.5.8 — Warranty and liability
+
+The sign-in page and manual now explain warranty and liability limits. The backup upload form explains how it handles duplicate filenames. Reload open tabs after updating. No new Compose variables are required.
+
+The README, security policy and installation guide clarify database checks and how to keep persistent directories. The ZIP updater reports when the readiness check passes.
+
+The container base has been refreshed. The build selects OpenSSH from signed Debian Trixie Backports to fix CVE-2026-60002 in the SSH client. After checking dependencies, the build removes pip and its bundled libraries from the runtime image. Builds require Borg 1.4.5 or later in the 1.x series. Update Borg on remote restore targets separately. The test environment uses pytest 9.0.3 to address CVE-2025-71176.
+
 ## v1.5.7 — Initialize empty SSH targets
 
 After saving an external repository or switching to SSH, administrators can choose **Initialize SSH target** to create a new Borg repository in an empty directory. Use **Test connection** for existing archives. Reload open tabs after updating. No new Compose variables are required.
@@ -173,7 +181,7 @@ Released: August 2, 2026
 - The previous baseline check incorrectly classified those harmless surplus objects as an outdated database schema and therefore blocked a valid update path from v1.3.5.
 - v1.3.7 automatically adopts every complete v1.3.5 database into the exact current schema. No manual SQLite intervention is required.
 
-### Lossless baseline adoption
+### Baseline adoption with data comparison
 
 - A consistent SQLite safety copy with restricted file permissions is created before adoption.
 - All current tables and columns are copied into a new database.
@@ -191,7 +199,7 @@ Released: August 2, 2026
 ### Regression coverage
 
 - Real v1.3.5 structures containing `archive_mounts` are normalized automatically.
-- Other unused surplus objects in `manager.db` and `security.db` are removed without losing current data.
+- Other unused surplus objects in `manager.db` and `security.db` are removed after the data comparison succeeds.
 - Current records are proven complete and identical after baseline adoption.
 - Incomplete pre-v1.3.5 schemas and confidential SSH remnants remain safely rejected.
 
@@ -312,7 +320,7 @@ The project audit now prevents, among other things:
 
 - Full saved SSH action commands are no longer plaintext in `manager.db`; they are authenticated-encrypted with the existing master key in `/data/security/security.db`.
 - On first start, existing actions are fully imported and verified by decryption. The legacy table is removed only after successful verification. SQLite WAL checkpointing and `VACUUM` then remove recoverable plaintext remnants from the previous database file and WAL.
-- An interrupted or failed sanitization step remains retryable through a persistent migration marker. Conflicts or incomplete migrations never cause silent data loss.
+- An interrupted or failed sanitization step remains retryable through a persistent migration marker. BBM stops the migration if it detects conflicts or an incomplete transfer.
 - Run previews, diagnostics, and normal execution logs contain only action name and target device, never command text. Device deletion, database maintenance, manager backup, and completeness verification use the new security store.
 
 ### More compact backup area
@@ -1338,7 +1346,7 @@ The project audit now prevents, among other things:
 
 - Added an Apache License 2.0 project license, copyright notice, security policy, contribution guide and third-party notices.
 - Added a clear statement that BorgBackup Manager is an independent third-party project and is not affiliated with or maintained by the BorgBackup project.
-- Added transparent disclosure of OpenAI ChatGPT assistance and human review responsibility.
+- Added transparent disclosure of OpenAI ChatGPT assistance and review by the maintainer.
 - Documented that only the current release receives security fixes and that versions before 1.0.38 are unsupported.
 
 ### Local release checks
@@ -1577,7 +1585,7 @@ The project audit now prevents, among other things:
 - The **Manager Backup** area now provides a dedicated upload for existing encrypted `.bbm` files and historical `.zip` manager backups.
 - Upload uses a raw streaming transfer without an additional multipart dependency. File name and size are constrained before and during transfer.
 - The manager validates the backup format before accepting it. Historical ZIP files pass the complete path, entry-count, size and compression checks; encrypted backups are checked for a valid BBM header, supported AES-256-GCM/scrypt parameters and a complete encrypted payload.
-- Uploaded backups are stored atomically with mode `0600`. An existing file with the same name is never overwritten.
+- Uploaded backups are stored atomically with mode `0600`. BBM rejects uploads with a filename already in use.
 - An encrypted backup does not require its passphrase during upload; full cryptographic authentication still occurs immediately before restore.
 
 ### Enable or disable devices and backup jobs directly

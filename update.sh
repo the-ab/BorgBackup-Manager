@@ -647,7 +647,7 @@ build_and_start() {
   if ((CONTAINER_STOPPED == 0)) && wait_for_health; then
     report_component_health
     report_authentication_health
-    log "Neuer Container ist fehlerfrei gestartet."
+    log "Neuer Container gestartet. Bereitschaftsprüfung bestanden."
     return 0
   fi
 

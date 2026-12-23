@@ -3,13 +3,16 @@
 ## Supported version
 
 Security fixes are released only for the current BorgBackup Manager release.
-BorgBackup Manager v1.5.7 is the maintained product version.
+BorgBackup Manager v1.5.8 is the maintained product version.
 
-v1.5.7 keeps v1.3.5 as the one-time compatibility boundary. Every regularly
-started v1.3.5 installation can update directly; harmless surplus database
-objects are normalized only after verified lossless copying. Earlier releases
-are not maintained and may require a clean v1.5.7 deployment. Manager and cache
+v1.5.8 keeps v1.3.5 as the one-time compatibility boundary. Every regularly
+started v1.3.5 installation can update directly. BBM removes unused database
+objects only after comparing row counts and checksums for the copied tables
+and checking SQLite integrity. Earlier releases
+are not maintained and may require a clean v1.5.8 deployment. Manager and cache
 backups must use the supported v1.3.5-or-newer backup baseline.
+
+The container build requires Borg 1.4.5 or later. Update Borg on restore targets too. Remote restores run `borg extract` on the target device. Use Borg 1.4.5 or later in the 1.x series or a distribution package with the [backported security fix](https://github.com/borgbackup/borg/security/advisories/GHSA-gfp8-w835-v44j). Updating the manager does not update devices.
 
 ## Reporting a vulnerability
 

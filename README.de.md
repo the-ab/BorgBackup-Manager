@@ -1,8 +1,8 @@
-# BorgBackup Manager 1.5.7
+# BorgBackup Manager 1.5.8
 
-**Update auf 1.5.7**
+**Update auf 1.5.8**
 
-Nach dem Speichern oder Umstellen eines externen Repositorys können Administratoren mit **SSH-Ziel initialisieren** ein neues Borg-Repository in einem leeren Ordner anlegen. Für vorhandene Archive weiterhin **Verbindung prüfen** wählen. Nach dem Update offene Tabs einmal neu laden. Keine neuen Compose-Variablen erforderlich.
+Die Anmeldung und die Anleitung enthalten jetzt einen Hinweis zu Gewährleistung und Haftung. Beim Hochladen von Backups erklärt die WebUI, wie sie mit gleichen Dateinamen umgeht. Nach dem Update offene Tabs einmal neu laden. Keine neuen Compose-Variablen erforderlich.
 
 Bei jeder Veröffentlichung stammen Update-ZIP und vorgefertigtes GHCR-Image aus demselben Commit.
 
@@ -10,9 +10,17 @@ BorgBackup Manager ist eine zentrale Webverwaltung für BorgBackup-1.x-Clients. 
 
 > **Unabhängiges Projekt:** BorgBackup Manager ist ein unabhängiges Community-Projekt eines Dritten. Es ist nicht mit dem BorgBackup-Projekt verbunden und wird von diesem weder unterstützt noch gepflegt.
 
-Teile dieses Projekts wurden mit Unterstützung von OpenAI ChatGPT entwickelt. Der Projektbetreuer hat den erzeugten Code geprüft, angepasst und getestet und übernimmt die Verantwortung für die veröffentlichte Software.
+Teile dieses Projekts wurden mit Unterstützung von OpenAI ChatGPT entwickelt. Der Projektbetreuer prüft und testet Änderungen vor der Veröffentlichung.
 
 Die englische Standarddokumentation befindet sich in `README.md`. Die deutschen Markdown-Dateien verwenden durchgehend die Endung `.de.md`: `README.de.md`, `INSTALLATION.de.md` und `RELEASE_NOTES.de.md`.
+
+## Gewährleistung und Haftung
+
+BorgBackup Manager ist Open-Source-Software. Für Gewährleistung und Haftung gelten die Abschnitte 7 und 8 der [Apache License 2.0](LICENSE).
+
+Die Nutzung erfolgt auf eigene Gefahr. Es gibt keine Garantie für Fehlerfreiheit, Zuverlässigkeit, Vollständigkeit oder Eignung für einen bestimmten Zweck. Die Lizenz begrenzt die Haftung für Datenverlust, beschädigte Sicherungen, fehlgeschlagene Wiederherstellungen, Betriebsunterbrechungen und Folgeschäden. Zwingendes Recht und abweichende schriftliche Vereinbarungen bleiben unberührt.
+
+Bewahre unabhängige Sicherungskopien auf. Prüfe regelmäßig die Integrität deiner Backups und teste die Wiederherstellung in einem separaten Verzeichnis.
 
 ## Systembasis
 
@@ -23,7 +31,7 @@ Die englische Standarddokumentation befindet sich in `README.md`. Die deutschen 
 - Repository-Dienst: integrierter OpenSSH-Dienst mit eingeschränktem `borg serve`
 - Persistente Daten: standardmäßig `/docker_data/borgbackup-manager/data`
 - Persistente Repositories: standardmäßig `/docker_data/borgbackup-manager/repositories`
-- Veröffentlichtes GHCR-Image: `ghcr.io/the-ab/borgbackup-manager:latest` oder versionsfest `ghcr.io/the-ab/borgbackup-manager:v1.5.7`
+- Veröffentlichtes GHCR-Image: `ghcr.io/the-ab/borgbackup-manager:latest` oder versionsfest `ghcr.io/the-ab/borgbackup-manager:v1.5.8`
 - Lokaler Quellcode-Build: `borgbackup-manager:latest`
 - Zeitzone für WebUI, Cron-Zeitpläne und Borg-Läufe: `Europe/Berlin`
 - Containername: `borgbackup-manager`
@@ -47,7 +55,7 @@ BorgBackup-Manager/
 Dadurch muss nach einem Update oder einer Neuinstallation kein versionsabhängiger Projektordner umbenannt werden. Der ZIP-Dateiname enthält weiterhin die Version, beispielsweise:
 
 ```text
-BorgBackup-Manager-1.5.7.zip
+BorgBackup-Manager-1.5.8.zip
 ```
 
 ## Sicherheit und Härtung
@@ -143,7 +151,7 @@ Nach der ersten Anmeldung muss das Passwort geändert werden. Danach wird das ve
 
 Administratoren können Benutzer anlegen, bearbeiten, deaktivieren, löschen und Passwörter zurücksetzen. Das eigene Konto und der letzte Administrator können nicht gelöscht werden; der letzte aktive Administrator kann außerdem weder deaktiviert noch herabgestuft werden. Normale Benutzer besitzen eine reine Beobachterrolle: Sie dürfen Dashboard, Listen und zusammengefasste Laufstatus lesen sowie ihre persönliche Sprache und Darstellung ändern. Manuelle Ausführungen, vollständige Logs, Archive, Restore/Export/Mount, Geräte-, Repository-, Job-, Zeitplan-, Manager-Backup-, Einstellungs- und Benutzeränderungen bleiben Administratoren vorbehalten.
 
-BorgBackup Manager v1.5.7 verwendet v1.3.5 als einmalige Mindest-Baseline. Ältere Installationen und Backupformate werden nicht automatisch migriert.
+BorgBackup Manager v1.5.8 verwendet v1.3.5 als einmalige Mindest-Baseline. Ältere Installationen und Backupformate werden nicht automatisch migriert.
 
 ## Navigation und Funktionsbereiche
 
@@ -725,7 +733,7 @@ Die Kompression ist je Backup wählbar: keine, Deflate 1 (schnell), Deflate 6 (S
 
 Unter **System → Manager-Backup → Borg-Cache verwalten** werden Manager-Cache und Manager-Borg-Security sowie Client-Zustände ausschließlich auf Knopfdruck geprüft. Für Client-Prüfungen kann zwischen **allen Geräten** und einer **Mehrfachauswahl bestimmter Geräte** gewählt werden. Pro ausgewähltem Client untersucht BBM den privaten **BBM-Client-Cache** `$HOME/.cache/borgbackup-manager/`, den **Legacy-Borg-Cache** `$HOME/.cache/borg/` beziehungsweise `BORG_CACHE_DIR` und den Borg-Sicherheitsstatus unter `$HOME/.config/borg/security/` beziehungsweise `BORG_SECURITY_DIR`. Ein Legacy-Borg-Cache mit derselben Borg-Repository-ID wie ein aktuelles BBM-Repository gilt nur als zugeordnet und wird vom BBM nicht verwendet; er kann bewusst manuell gelöscht werden. Aktive BBM-Client-Caches können separat **zurückgesetzt** werden. Dabei bleiben Repository-Daten und Borg-Sicherheitsstatus erhalten, der nächste Backup-Lauf kann wegen des Cache-Neuaufbaus jedoch deutlich länger dauern. Ein Reset ist bei laufenden/wartenden Ausführungen oder während eines Manager-/Cache-Backups gesperrt. Security-Einträge zeigen zusätzlich `location` und `manifest-timestamp`; mehrere Security-Verzeichnisse für denselben gespeicherten Repository-Standort werden anhand vergleichbarer `manifest-timestamp`-Werte als neuerer beziehungsweise eindeutig älterer Stand gekennzeichnet. Verwaiste Einträge und eindeutig ältere Duplikate können vorausgewählt werden; unbekannte reguläre Borg-Caches und Security-Verzeichnisse sind manuell löschbar, werden aber nie automatisch ausgewählt. Restore-Rückfall-Sicherungen `repository-<ID>.pre-bbm-restore-<Zeit>` bleiben eine eigene Kategorie. Vor jeder destruktiven Bereinigung wird der betroffene Client-Zustand erneut geprüft. Managerseitig werden `/data/borg-cache` und `/data/borg-security` nach denselben konservativen Zuordnungs- und `manifest-timestamp`-Regeln geprüft und nur explizit ausgewählte Einträge entfernt.
 
-Der kompakte Bereich **Backup hochladen** steht direkt unter **Manager-Backup erstellen**. Dort können Manager- und Cache-Backups im vom BBM erzeugten `.bbm`-/`.zip`-Format übernommen werden. Typ, Dateiname, Größenlimit und Struktur werden geprüft; vorhandene Dateien werden nicht überschrieben und erhalten Modus `0600`.
+Der kompakte Bereich **Backup hochladen** steht direkt unter **Manager-Backup erstellen**. Dort können Manager- und Cache-Backups im vom BBM erzeugten `.bbm`-/`.zip`-Format übernommen werden. BBM prüft Typ, Dateiname, Größenlimit und Struktur, lehnt bereits vergebene Dateinamen ab und speichert neue Backups mit Modus `0600`.
 
 Ein **Manager-Backup** wird über **Manager-Backup wiederherstellen** vollständig eingespielt. Vorher erzeugt BBM ein separates verschlüsseltes Sicherheitsbackup. Cache-Backups können dort nicht ausgewählt beziehungsweise nicht als Managerzustand eingespielt werden. Unterstützt werden ausschließlich Manager-Backups mit Metadatenversion v1.3.5 oder neuer.
 
@@ -799,7 +807,7 @@ Es stehen zwei getrennte Installationswege zur Verfügung.
 
 ```bash
 cd /opt
-unzip /pfad/BorgBackup-Manager-1.5.7.zip
+unzip /pfad/BorgBackup-Manager-1.5.8.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh recovery.sh restore-backup.sh
 bash install.sh
@@ -855,7 +863,7 @@ docker compose up -d
 
 `/data/exports` bleibt ausschließlich der temporäre TAR.GZ-Exportbereich; echte Mounts werden getrennt unter `/archive-mounts` geführt und über den Hostpfad sichtbar gemacht.
 
-Das Compose-Profil verwendet `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` folgt dem jeweils veröffentlichten aktuellen Image; für reproduzierbare Installationen sollte stattdessen ein fester Tag `v1.5.7` gesetzt werden. Ein frisches, leeres und durch Docker als `root` angelegtes Repository-Verzeichnis wird beim ersten Containerstart sicher für `BBM_BORG_UID:BBM_BORG_GID` initialisiert. Nicht leere Repository-Verzeichnisse werden niemals automatisch rekursiv umgebogen; dort müssen Eigentümer, Gruppenrechte oder ACLs auf dem Host passend gesetzt sein.
+Das Compose-Profil verwendet `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` folgt dem jeweils veröffentlichten aktuellen Image; für reproduzierbare Installationen sollte stattdessen ein fester Tag `v1.5.8` gesetzt werden. Ein frisches, leeres und durch Docker als `root` angelegtes Repository-Verzeichnis wird beim ersten Containerstart sicher für `BBM_BORG_UID:BBM_BORG_GID` initialisiert. Nicht leere Repository-Verzeichnisse werden niemals automatisch rekursiv umgebogen; dort müssen Eigentümer, Gruppenrechte oder ACLs auf dem Host passend gesetzt sein.
 
 ### `.env` und Skriptverhalten
 
@@ -871,15 +879,15 @@ Repository-SSH: SERVER:2222
 Daten:          /docker_data/borgbackup-manager/data
 Repositories:   /docker_data/borgbackup-manager/repositories
 Lokaler Build:  borgbackup-manager:latest
-GHCR:           ghcr.io/the-ab/borgbackup-manager:latest oder :v1.5.7
+GHCR:           ghcr.io/the-ab/borgbackup-manager:latest oder :v1.5.8
 Container:      borgbackup-manager
 ```
 
 ## Update
 
-BorgBackup Manager v1.5.7 behält v1.3.5 als einmalige Kompatibilitätsgrenze bei. Jede regulär gestartete v1.3.5-Installation kann direkt aktualisiert werden. Harmlose zusätzliche Tabellen oder Spalten aus früheren Updates, einschließlich der alten Tabelle `archive_mounts`, werden automatisch normalisiert; ein manueller SQLite-Eingriff ist nicht erforderlich. Sehr alte Installationen können weiterhin nicht direkt aktualisiert werden, weil historische Datenbank-, API-, Updater- und Dateiformat-Migrationen nicht mehr enthalten sind.
+BorgBackup Manager v1.5.8 behält v1.3.5 als einmalige Kompatibilitätsgrenze bei. Jede regulär gestartete v1.3.5-Installation kann direkt aktualisiert werden. Harmlose zusätzliche Tabellen oder Spalten aus früheren Updates, einschließlich der alten Tabelle `archive_mounts`, werden automatisch normalisiert; ein manueller SQLite-Eingriff ist nicht erforderlich. Sehr alte Installationen können weiterhin nicht direkt aktualisiert werden, weil historische Datenbank-, API-, Updater- und Dateiformat-Migrationen nicht mehr enthalten sind.
 
-Vor dem Update von v1.3.5 ein frisches verschlüsseltes Manager-Backup erstellen und prüfen. Für eine regulär gestartete v1.3.5-Installation ist keine zusätzliche Datenbankbereinigung und keine manuelle Entfernung alter Tabellen erforderlich. v1.5.7 übernimmt den vollständigen aktuellen Datenbestand automatisch in das exakte neue Schema und entfernt ungenutzte Zusatzobjekte erst nach erfolgreichem Inhaltsvergleich.
+Vor dem Update von v1.3.5 ein frisches verschlüsseltes Manager-Backup erstellen und prüfen. Für eine regulär gestartete v1.3.5-Installation ist keine zusätzliche Datenbankbereinigung und keine manuelle Entfernung alter Tabellen erforderlich. v1.5.8 übernimmt den vollständigen aktuellen Datenbestand automatisch in das exakte neue Schema und entfernt ungenutzte Zusatzobjekte erst nach erfolgreichem Inhaltsvergleich.
 
 ## Sicherheitshinweise
 

@@ -114,6 +114,10 @@ code, pre { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospac
   box-shadow: var(--shadow);
 }
 .login-card h1 { margin: 6px 0 6px; font-size: clamp(1.65rem, 4vw, 2.25rem); line-height: 1.15; }
+.login-notice { margin-top: 12px; color: var(--muted); font-size: .85rem; line-height: 1.5; }
+.login-notice summary { cursor: pointer; text-align: center; color: var(--text); }
+.login-notice p { margin: 12px 0; }
+.login-notice a { color: inherit; text-decoration: underline; }
 .login-version { margin: 14px 0 0; color: var(--muted); font-size: .78rem; text-align: center; }
 .brand-mark {
   display: grid;

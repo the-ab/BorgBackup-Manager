@@ -1,8 +1,8 @@
-# Installation and Operations — BorgBackup Manager 1.5.7
+# Installation and Operations — BorgBackup Manager 1.5.8
 
-**Updating to 1.5.7**
+**Updating to 1.5.8**
 
-After saving an external repository or switching to SSH, administrators can choose **Initialize SSH target** to create a new Borg repository in an empty directory. Use **Test connection** for existing archives. Reload open tabs after updating. No new Compose variables are required.
+The sign-in page and manual now explain warranty and liability limits. The backup upload form explains how it handles duplicate filenames. Reload open tabs after updating. No new Compose variables are required.
 
 German instructions are available in [`INSTALLATION.de.md`](INSTALLATION.de.md).
 
@@ -17,14 +17,16 @@ Recommended:
 - persistent local storage or a suitable mounted filesystem for managed repositories,
 - correct system time and timezone.
 
-The container is based on Debian 13 Trixie and includes Borg 1.4.x.
+The container is based on Debian 13 Trixie and includes Borg 1.4.x. The build selects OpenSSH from signed Debian Trixie Backports to fix CVE-2026-60002 in the SSH client. After checking dependencies, the build removes pip and its bundled libraries from the runtime image.
+
+The container build requires Borg 1.4.5 or later. Update Borg on restore targets too. Remote restores run `borg extract` on the target device. Use Borg 1.4.5 or later in the 1.x series or a distribution package with the [backported security fix](https://github.com/borgbackup/borg/security/advisories/GHSA-gfp8-w835-v44j). Updating the manager does not update devices.
 
 ## 2. Extract the release
 
 The ZIP filename contains the version while the directory inside does not:
 
 ```text
-BorgBackup-Manager-1.5.7.zip
+BorgBackup-Manager-1.5.8.zip
 `-- BorgBackup-Manager/
 ```
 
@@ -32,7 +34,7 @@ Install under `/opt`:
 
 ```bash
 cd /opt
-unzip /path/BorgBackup-Manager-1.5.7.zip
+unzip /path/BorgBackup-Manager-1.5.8.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh recovery.sh restore-backup.sh
 ```
@@ -40,7 +42,7 @@ chmod +x install.sh update.sh recovery.sh restore-backup.sh
 Verify the checksum before installation:
 
 ```bash
-sha256sum -c /path/BorgBackup-Manager-1.5.7.zip.sha256
+sha256sum -c /path/BorgBackup-Manager-1.5.8.zip.sha256
 ```
 
 ## 3. Guided installation
@@ -123,7 +125,7 @@ docker compose ps
 docker compose logs --tail=200 borg-manager
 ```
 
-`BBM_IMAGE_TAG=latest` selects `ghcr.io/the-ab/borgbackup-manager:latest`. Pin `BBM_IMAGE_TAG=v1.5.7` for a controlled and reproducible release. Update an image-only deployment by changing the tag when required, running `docker compose pull`, and recreating it with `docker compose up -d`; persistent host paths remain unchanged.
+`BBM_IMAGE_TAG=latest` selects `ghcr.io/the-ab/borgbackup-manager:latest`. Pin `BBM_IMAGE_TAG=v1.5.8` for a controlled and reproducible release. Update an image-only deployment by changing the tag when required, running `docker compose pull`, and recreating it with `docker compose up -d`; persistent host paths remain unchanged.
 
 During first start the entrypoint checks `/repositories` using `BBM_BORG_UID` and `BBM_BORG_GID`. If the mount is empty and is owned by `root` only because Docker created the host directory, only the mount root is assigned to the configured UID/GID and receives owner read/write/execute access. The entrypoint never runs recursive `chown` on repositories. Existing non-empty data therefore requires correct host ownership, group permissions or ACLs. NFS deployments with `root_squash` must configure matching numeric UID/GID or server-side permissions.
 
@@ -536,7 +538,7 @@ Under **Manage Borg cache**, manager and client state can still be scanned, rese
 
 ### Upload
 
-Upload supported manager or cache `.bbm`/`.zip` artifacts in the compact **Upload backup** section directly below **Create manager backup** under **System -> Manager Backup**. Type, filename, limits and structure are validated, files are stored with mode `0600`, and existing names are never overwritten. Manager backups use the normal backup limits; cache artifacts use the separate `BBM_BACKUP_CACHE_*` limits.
+Upload supported manager or cache `.bbm`/`.zip` artifacts in the compact **Upload backup** section directly below **Create manager backup** under **System -> Manager Backup**. Type, filename, limits and structure are validated, files are stored with mode `0600`, and uploads with a filename already in use are rejected. Manager backups use the normal backup limits; cache artifacts use the separate `BBM_BACKUP_CACHE_*` limits.
 
 ### Restore manager backup
 
@@ -574,17 +576,17 @@ System diagnostics include repository filesystem usage, Web-user permissions, SS
 
 ### Supported baseline
 
-v1.5.7 keeps v1.3.5 as the one-time backward-compatibility cutoff. Every regularly started v1.3.5 installation can update directly. Historical update helpers, additive pre-v1.3.5 schema migrations, old public API aliases and obsolete backup formats are no longer included.
+v1.5.8 keeps v1.3.5 as the one-time backward-compatibility cutoff. Every regularly started v1.3.5 installation can update directly. Historical update helpers, additive pre-v1.3.5 schema migrations, old public API aliases and obsolete backup formats are no longer included.
 
 Before updating, create and verify a fresh encrypted manager backup and verify the new ZIP with its SHA-256 file. A separate cleanup or manual SQLite command is not required for a normally running v1.3.5 installation. Then run:
 
 ```bash
 bash update.sh \
-  --file updates/BorgBackup-Manager-1.5.7.zip \
+  --file updates/BorgBackup-Manager-1.5.8.zip \
   --sha256 <SHA-256>
 ```
 
-The updater rejects a source version below v1.3.5. At startup, v1.5.7 accepts every complete v1.3.5 manager and security schema, creates restricted safety copies, copies all current tables into the exact current schema, verifies row counts, SHA-256 content digests, foreign keys and SQLite integrity, and only then removes unused surplus objects such as `archive_mounts`. Missing current tables or columns still identify a genuinely older unsupported structure. If an older installation cannot first reach v1.3.5, deploy v1.5.7 cleanly and restore a supported v1.3.5-or-newer manager backup.
+The updater rejects a source version below v1.3.5. At startup, v1.5.8 accepts every complete v1.3.5 manager and security schema, creates restricted safety copies, copies all current tables into the exact current schema, verifies row counts, SHA-256 content digests, foreign keys and SQLite integrity, and only then removes unused surplus objects such as `archive_mounts`. Missing current tables or columns still identify a genuinely older unsupported structure. If an older installation cannot first reach v1.3.5, deploy v1.5.8 cleanly and restore a supported v1.3.5-or-newer manager backup.
 
 ## 23. Health checks
 
@@ -679,7 +681,7 @@ Available direct commands:
 
 The script operates locally through `docker compose exec`; it does not expose an additional recovery endpoint.
 
-## 28. Uninstall without deleting data
+## 28. Remove the container and keep the data directories
 
 Stop and remove the container while retaining persistent directories:
 
@@ -688,7 +690,7 @@ cd /opt/BorgBackup-Manager
 docker compose down
 ```
 
-Do not delete `BBM_DATA_PATH` or `BBM_REPOSITORY_PATH` unless you intentionally want to destroy manager state or managed repositories.
+Keep `.env` and the directories referenced by `BBM_DATA_PATH` and `BBM_REPOSITORY_PATH`. Check where the paths point before deleting any project files. Relative paths may place data inside the project directory. Make and verify an independent copy first.
 
 To rebuild later:
 

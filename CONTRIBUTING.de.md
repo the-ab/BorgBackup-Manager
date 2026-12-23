@@ -21,7 +21,7 @@ python3.13 -m venv .venv
 . .venv/bin/activate
 python -m pip install --upgrade pip
 python -m pip install --require-hashes -r requirements.txt
-python -m pip install pytest==9.0.2 httpx==0.28.1 pytest-asyncio==1.4.0
+python -m pip install pytest==9.0.3 httpx==0.28.1 pytest-asyncio==1.4.0
 python -m pytest -q
 ```
 

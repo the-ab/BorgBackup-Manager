@@ -1,5 +1,13 @@
 # Release Notes
 
+## v1.5.8 — Gewährleistung und Haftung
+
+Die Anmeldung und die Anleitung enthalten jetzt einen Hinweis zu Gewährleistung und Haftung. Beim Hochladen von Backups erklärt die WebUI, wie sie mit gleichen Dateinamen umgeht. Nach dem Update offene Tabs einmal neu laden. Keine neuen Compose-Variablen erforderlich.
+
+README, Sicherheitsrichtlinie und Installationsanleitung beschreiben die Prüfungen beim Datenbankwechsel und den Umgang mit persistenten Verzeichnissen genauer. Der ZIP-Updater meldet die bestandene Bereitschaftsprüfung.
+
+Die Containerbasis wurde aktualisiert. OpenSSH stammt gezielt aus den signierten Debian-Trixie-Backports, um CVE-2026-60002 im SSH-Client zu beheben. Das Laufzeit-Image enthält nach der Paketprüfung weder pip noch dessen mitgelieferte Bibliotheken. Der Build verlangt Borg 1.4.5 oder neuer aus der 1.x-Reihe. Borg auf entfernten Restore-Zielen separat aktualisieren. Die Testumgebung nutzt pytest 9.0.3 mit der Korrektur für CVE-2025-71176.
+
 ## v1.5.7 — Leere SSH-Ziele initialisieren
 
 Nach dem Speichern oder Umstellen eines externen Repositorys können Administratoren mit **SSH-Ziel initialisieren** ein neues Borg-Repository in einem leeren Ordner anlegen. Für vorhandene Archive weiterhin **Verbindung prüfen** wählen. Nach dem Update offene Tabs einmal neu laden. Keine neuen Compose-Variablen erforderlich.
@@ -173,7 +181,7 @@ Veröffentlicht: 2. August 2026
 - Die bisherige Baseline-Prüfung wertete solche harmlosen Zusatzobjekte fälschlich als zu altes Datenbankschema und blockierte dadurch einen korrekten Updatepfad von v1.3.5.
 - v1.3.7 übernimmt jede vollständige v1.3.5-Datenbank automatisch in das exakte aktuelle Schema. Ein manueller SQLite-Eingriff ist nicht erforderlich.
 
-### Verlustfreie Baseline-Übernahme
+### Übernahme der Baseline mit Datenvergleich
 
 - Vor der Übernahme wird eine konsistente SQLite-Sicherheitskopie mit eingeschränkten Dateirechten erstellt.
 - Alle aktuellen Tabellen und Spalten werden in eine neue Datenbank kopiert.
@@ -191,7 +199,7 @@ Veröffentlicht: 2. August 2026
 ### Regressionstests
 
 - Reale v1.3.5-Strukturen mit `archive_mounts` werden automatisch normalisiert.
-- Weitere ungenutzte Zusatzobjekte in `manager.db` und `security.db` werden verlustfrei entfernt.
+- Weitere ungenutzte Zusatzobjekte in `manager.db` und `security.db` werden nach erfolgreichem Datenvergleich entfernt.
 - Aktuelle Datensätze werden nach der Baseline-Übernahme vollständig und identisch nachgewiesen.
 - Unvollständige Vor-v1.3.5-Schemata und vertrauliche SSH-Altbestände bleiben geschützt abgewiesen.
 
@@ -314,7 +322,7 @@ Der Projektaudit verhindert künftig unter anderem:
 
 - Der vollständige Befehlsinhalt gespeicherter SSH-Aktionen liegt nicht mehr als Klartext in `manager.db`, sondern mit dem vorhandenen Master-Key authentifiziert verschlüsselt in `/data/security/security.db`.
 - Beim ersten Start werden vorhandene Aktionen vollständig importiert und entschlüsselt gegengeprüft. Erst nach erfolgreicher Verifikation wird die alte Tabelle entfernt. Anschließend beseitigen SQLite-WAL-Checkpoint und `VACUUM` verwertbare Klartextreste aus der bisherigen Datenbankdatei und ihrem WAL.
-- Ein unterbrochener oder fehlgeschlagener Bereinigungsschritt bleibt durch einen persistenten Migrationsmarker wiederholbar. Konflikte oder unvollständige Migrationen führen nicht zu stillschweigendem Datenverlust.
+- Ein unterbrochener oder fehlgeschlagener Bereinigungsschritt bleibt durch einen persistenten Migrationsmarker wiederholbar. BBM bricht die Übernahme bei Konflikten oder unvollständiger Migration ab.
 - Laufvorschau, Diagnose und normale Ausführungsprotokolle enthalten nur Aktionsname und Zielgerät, nicht den Befehlsinhalt. Geräte-Löschung, Datenbankbereinigung, Manager-Backup und Vollständigkeitsprüfung berücksichtigen den neuen Security-Speicher.
 
 ### Backup-Bereich kompakter
@@ -1341,7 +1349,7 @@ Der Projektaudit verhindert künftig unter anderem:
 
 - Apache License 2.0, Copyright-Hinweis, Sicherheitsrichtlinie, Beitragsrichtlinie und Third-Party-Hinweise ergänzt.
 - Deutlicher Hinweis ergänzt, dass BorgBackup Manager ein unabhängiges Drittprojekt ist und weder mit dem BorgBackup-Projekt verbunden ist noch von diesem gepflegt wird.
-- Transparenter Hinweis auf die Unterstützung durch OpenAI ChatGPT und die menschliche Prüfung und Verantwortung ergänzt.
+- Transparenter Hinweis auf die Unterstützung durch OpenAI ChatGPT und die Prüfung der Änderungen durch den Projektbetreuer ergänzt.
 - Dokumentiert, dass nur die aktuelle Version Sicherheitskorrekturen erhält und Versionen vor 1.0.38 nicht unterstützt werden.
 
 ### Lokale Release-Prüfung
@@ -1580,7 +1588,7 @@ Der Projektaudit verhindert künftig unter anderem:
 - Im Bereich **Manager-Backup** steht ein eigener Upload für vorhandene verschlüsselte `.bbm`-Dateien und historische `.zip`-Manager-Backups bereit.
 - Der Upload verwendet einen rohen, streamingbasierten Dateitransfer ohne zusätzliche Multipart-Abhängigkeit. Dateiname und Dateigröße werden vor beziehungsweise während der Übertragung begrenzt.
 - Der Manager prüft das Backupformat vor der Übernahme. Historische ZIP-Dateien durchlaufen die vollständigen Pfad-, Eintrags-, Größen- und Kompressionskontrollen; verschlüsselte Backups werden auf gültigen BBM-Header, unterstützte AES-256-GCM-/scrypt-Parameter und vollständige Nutzdaten geprüft.
-- Hochgeladene Backups werden atomar mit Modus `0600` gespeichert. Eine vorhandene Datei gleichen Namens wird niemals überschrieben.
+- Hochgeladene Backups werden atomar mit Modus `0600` gespeichert. BBM lehnt Uploads mit bereits vergebenen Dateinamen ab.
 - Die Passphrase eines verschlüsselten Backups ist beim Upload nicht erforderlich; die vollständige kryptografische Authentifizierung erfolgt weiterhin unmittelbar vor der Wiederherstellung.
 
 ### Geräte und Backup-Jobs direkt aktivieren oder deaktivieren
@@ -2493,7 +2501,7 @@ Der Projektaudit verhindert künftig unter anderem:
 - Zuordnung zu einzelnen oder mehreren Geräten, allen Jobs eines Repositorys oder ausgewählten Backup-Jobs.
 - Mehrere Uhrzeiten, Wochentage, Monatsmodus und freie Cron-Ausdrücke; verbindliche Zeitzone `Europe/Berlin`.
 - Jobs ohne Zuordnung bleiben manuell und werden in der Jobliste entsprechend gekennzeichnet.
-- Vorhandene Job-Cronwerte werden beim ersten Start verlustfrei in zentrale Einzelzeitpläne migriert.
+- Vorhandene Job-Cronwerte werden beim ersten Start in zentrale Einzelzeitpläne übernommen.
 - Überlappende aktive Zeitpläne für denselben Job werden abgewiesen.
 
 ### Repositoryweite Warteschlange
