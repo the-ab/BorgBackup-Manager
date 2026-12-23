@@ -1,10 +1,12 @@
 # BorgBackup Manager — `.env` for the GHCR deployment
 
-**Updating to 1.5.7**
+**Updating to 1.5.8**
+
+Read the [warranty and liability notice](../README.md#warranty-and-liability). Check the Borg version on restore targets too. The image updates only the manager.
 
 Reload the web UI once in open tabs after updating. Existing installations need no new Compose variables for these changes.
 
-Version v1.5.7 is published as an update ZIP and a prebuilt GHCR image from the same release commit.
+Version v1.5.8 is published as an update ZIP and a prebuilt GHCR image from the same release commit.
 
 This guide documents the `.env` configuration used together with the `compose.yaml` in this directory for a standalone deployment from the published container image.
 
@@ -42,7 +44,7 @@ Keep the host `.env` next to `compose.yaml`. Compose uses it to resolve variable
 
 | Variable | Default | Purpose |
 |---|---:|---|
-| `BBM_IMAGE_TAG` | `latest` | GHCR tag to deploy. Pin a release such as `v1.5.7` for reproducible installations. |
+| `BBM_IMAGE_TAG` | `latest` | GHCR tag to deploy. Pin a release such as `v1.5.8` for reproducible installations. |
 | `TZ` | `Europe/Berlin` | Time zone used by the Web UI, schedules, and Borg processes. Use a valid IANA time-zone name. |
 | `BBM_HTTPS_PORT` | `8443` | HTTPS Web UI port published on the Docker host. |
 | `BBM_REPOSITORY_SSH_PORT` | `2222` | SSH port published on the Docker host for Borg repository access. |
@@ -65,13 +67,13 @@ BBM_IMAGE_TAG=latest
 `latest` follows the most recently published image. Prefer a fixed release for controlled deployments:
 
 ```dotenv
-BBM_IMAGE_TAG=v1.5.7
+BBM_IMAGE_TAG=v1.5.8
 ```
 
 This selects:
 
 ```text
-ghcr.io/the-ab/borgbackup-manager:v1.5.7
+ghcr.io/the-ab/borgbackup-manager:v1.5.8
 ```
 
 ## Network and TLS

@@ -241,9 +241,13 @@ def test_container_uses_debian_trixie_and_borg_14():
 
     assert "python:3.13.18-slim-trixie" in dockerfile
     assert "bookworm" not in dockerfile
-    assert "backports" not in dockerfile
+    for package in ("openssh-client", "openssh-server", "openssh-common", "openssh-sftp-server"):
+        assert f"{package}/trixie-backports" in dockerfile
+    assert "-t trixie-backports" not in dockerfile
+    assert "borgbackup/trixie-backports" not in dockerfile
+    assert "rm -f /etc/apt/sources.list.d/bbm-openssh.list" in dockerfile
     assert "borgbackup" in dockerfile
-    assert 'dpkg --compare-versions "$borg_version" ge 1.4.0' in dockerfile
+    assert 'dpkg --compare-versions "$borg_version" ge 1.4.5' in dockerfile
     assert 'dpkg --compare-versions "$borg_version" lt 2.0' in dockerfile
 
 

@@ -166,7 +166,11 @@ def test_container_and_dependency_hardening_is_present():
     sshd = (root / "docker" / "sshd_config").read_text(encoding="utf-8")
     compose = (root / "compose.yaml").read_text(encoding="utf-8")
     requirements = (root / "requirements.txt").read_text(encoding="utf-8")
-    assert dockerfile.startswith("FROM python:3.13.18-slim-trixie@sha256:168d3a5d")
+    assert dockerfile.startswith("FROM python:3.13.18-slim-trixie@sha256:608ead88")
+    assert "/etc/ssh/ssh_host_*_key" in dockerfile
+    assert "openssh-client)" in dockerfile and "ge 1:10.4p1-1" in dockerfile
+    assert dockerfile.index("pip check") < dockerfile.index("pip uninstall -y pip")
+    assert "pytest==9.0.3" in (root / "requirements-dev.txt").read_text(encoding="utf-8")
     assert "fastapi==0.139.2" in requirements
     assert "starlette==1.3.1" in requirements
     assert "--hash=sha256:" in requirements

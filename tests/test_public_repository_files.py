@@ -88,3 +88,43 @@ def test_runtime_directories_are_not_shipped_in_project_release():
     audit = (ROOT / "scripts/project-audit.py").read_text(encoding="utf-8")
     assert "Runtime directory must not be released" in release_check
     assert "Runtime directory must not be included" in audit
+
+
+def test_warranty_notice_is_available_on_sign_in_and_in_both_manuals():
+    import json
+    import re
+
+    static = ROOT / "app/static"
+    html = (static / "index.html").read_text(encoding="utf-8")
+    translations = (static / "i18n.js").read_text(encoding="utf-8")
+    login = html.split('<form class="login-card"', 1)[1].split('</form>', 1)[0]
+    notice = login.split('<details class="login-notice">', 1)[1].split('</details>', 1)[0]
+    assert "<summary>Gewährleistung und Haftung</summary>" in notice
+    assert "<input" not in notice
+    for label in re.findall(r"<(?:summary|p)>([^<]+)</", notice):
+        assert json.dumps(label, ensure_ascii=False) + ": " in translations
+    for lang, ext, title, exception, advice in [
+        ("de", ".de.md", "Gewährleistung und Haftung", "Zwingendes Recht", "unabhängige Sicherungskopien"),
+        ("en", ".md", "Warranty and liability", "Mandatory law", "independent copies"),
+    ]:
+        readme = (ROOT / ("README" + ext)).read_text(encoding="utf-8")
+        manual = (static / f"help.{lang}.html").read_text(encoding="utf-8")
+        assert 'href="#help?section=help-license"' in manual
+        assert manual.count('id="help-license"') == 1
+        for phrase in (title, exception, advice, "Apache License 2.0"):
+            assert phrase in readme and phrase in manual
+            assert phrase in (notice if lang == "de" else translations)
+        assert "assumes responsibility for" not in readme
+        assert "übernimmt die Verantwortung für" not in readme
+
+
+def test_upload_hint_translation_matches_the_visible_text():
+    import json
+
+    static = ROOT / "app/static"
+    html = (static / "index.html").read_text(encoding="utf-8")
+    translations = (static / "i18n.js").read_text(encoding="utf-8")
+    hint = next(line for line in html.splitlines() if "lehnt er den Upload ab" in line)
+    key = hint.split(">", 1)[1].split("<", 1)[0]
+    entry = next(line for line in translations.splitlines() if json.dumps(key, ensure_ascii=False) in line)
+    assert "rejects the upload if the filename is already in use" in entry

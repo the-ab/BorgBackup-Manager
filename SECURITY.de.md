@@ -2,11 +2,13 @@
 
 ## Unterstützte Version
 
-Sicherheitskorrekturen werden ausschließlich für die aktuelle BorgBackup-Manager-Version veröffentlicht. Der gepflegte Produktstand ist BorgBackup Manager v1.5.7.
+Sicherheitskorrekturen werden ausschließlich für die aktuelle BorgBackup-Manager-Version veröffentlicht. Der gepflegte Produktstand ist BorgBackup Manager v1.5.8.
 
-v1.5.7 behält v1.3.5 als einmalige Kompatibilitätsgrenze bei. Jede regulär gestartete v1.3.5-Installation kann direkt aktualisiert werden; harmlose zusätzliche Datenbankobjekte werden erst nach einer geprüften verlustfreien Übernahme normalisiert. Frühere Versionen werden nicht gepflegt und können eine Neuinstallation von v1.5.7 erfordern. Manager- und Cache-Backups müssen der unterstützten Baseline v1.3.5 oder neuer entsprechen.
+v1.5.8 behält v1.3.5 als einmalige Kompatibilitätsgrenze bei. Jede regulär gestartete v1.3.5-Installation kann direkt aktualisiert werden. BBM entfernt ungenutzte Zusatzobjekte erst nach dem Vergleich der Zeilenzahlen und Prüfsummen der übernommenen Tabellen und der SQLite-Integritätsprüfung. Frühere Versionen werden nicht gepflegt und können eine Neuinstallation von v1.5.8 erfordern. Manager- und Cache-Backups müssen der unterstützten Baseline v1.3.5 oder neuer entsprechen.
 
 [English version](SECURITY.md)
+
+Der Container-Build verlangt mindestens Borg 1.4.5. Aktualisiere auch Borg auf den Zielgeräten für die Wiederherstellung. Bei einer entfernten Wiederherstellung läuft `borg extract` auf dem Zielgerät. Verwende dort Borg 1.4.5 oder neuer aus der 1.x-Reihe oder ein Distributionspaket mit der [zurückportierten Sicherheitskorrektur](https://github.com/borgbackup/borg/security/advisories/GHSA-gfp8-w835-v44j). Ein Manager-Update aktualisiert die Geräte nicht.
 
 ## Sicherheitslücke melden
 

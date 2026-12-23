@@ -1,10 +1,12 @@
 # BorgBackup Manager – `.env` für die GHCR-Installation
 
-**Update auf 1.5.7**
+**Update auf 1.5.8**
+
+Beachte die [Hinweise zu Gewährleistung und Haftung](../README.de.md#gewährleistung-und-haftung). Prüfe auch die Borg-Version auf den Restore-Zielen. Das Image aktualisiert nur den Manager.
 
 Nach dem Update die WebUI in offenen Tabs einmal neu laden. Bestehende Installationen brauchen für diese Änderungen keine neuen Compose-Variablen.
 
-Version v1.5.7 wird als Update-ZIP und vorgefertigtes GHCR-Image aus demselben Releasecommit veröffentlicht.
+Version v1.5.8 wird als Update-ZIP und vorgefertigtes GHCR-Image aus demselben Releasecommit veröffentlicht.
 
 Diese Anleitung beschreibt die Konfiguration der Datei `.env`, die zusammen mit `compose.yaml` aus diesem Ordner für eine eigenständige Installation über das veröffentlichte Container-Image verwendet wird.
 
@@ -42,7 +44,7 @@ Die `.env` auf dem Host bleibt neben `compose.yaml`. Compose verwendet sie zum A
 
 | Variable | Standard | Bedeutung |
 |---|---:|---|
-| `BBM_IMAGE_TAG` | `latest` | Zu verwendender GHCR-Tag. Für reproduzierbare Installationen wird ein fester Tag wie `v1.5.7` empfohlen. |
+| `BBM_IMAGE_TAG` | `latest` | Zu verwendender GHCR-Tag. Für reproduzierbare Installationen wird ein fester Tag wie `v1.5.8` empfohlen. |
 | `TZ` | `Europe/Berlin` | Zeitzone für WebUI, Zeitpläne und Borg-Läufe. Einen gültigen IANA-Zeitzonennamen verwenden. |
 | `BBM_HTTPS_PORT` | `8443` | Auf dem Docker-Host veröffentlichter HTTPS-Port der WebUI. |
 | `BBM_REPOSITORY_SSH_PORT` | `2222` | Auf dem Docker-Host veröffentlichter SSH-Port für Borg-Repository-Zugriffe. |
@@ -65,13 +67,13 @@ BBM_IMAGE_TAG=latest
 `latest` folgt dem jeweils zuletzt veröffentlichten Image. Für kontrollierte Updates besser eine feste Version verwenden:
 
 ```dotenv
-BBM_IMAGE_TAG=v1.5.7
+BBM_IMAGE_TAG=v1.5.8
 ```
 
 Das daraus verwendete Image lautet:
 
 ```text
-ghcr.io/the-ab/borgbackup-manager:v1.5.7
+ghcr.io/the-ab/borgbackup-manager:v1.5.8
 ```
 
 ## Netzwerk und TLS
