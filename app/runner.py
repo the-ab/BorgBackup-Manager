@@ -2570,28 +2570,21 @@ exit "$bbm_restore_rc"
     return command
 
 
-def archive_export_command(job: Job, archive: str, paths: list[str], destination: str) -> Command:
+def archive_export_command(repository: Repository, archive: str, paths: list[str], destination: str) -> Command:
     archive = validate_archive_name(archive)
     paths = _validate_archive_paths(paths, "Export")
-    if not paths:
-        raise ValueError("At least one archive path must be selected")
-    destination_path = PurePosixPath(destination)
-    export_root = str(EXPORT_DIR.resolve())
-    if not destination.startswith(export_root + "/") or ".." in destination_path.parts or any(c in destination for c in "\x00\r\n"):
-        raise ValueError("Invalid export working directory")
-    extract = [*_borg_base("extract"), "--list"]
+    if not paths or any(path == "." or str(PurePosixPath(path)) != path for path in paths):
+        raise ValueError("Select relative archive paths")
+    target = PurePosixPath(destination)
+    if target.parent != PurePosixPath(EXPORT_DIR) or not re.fullmatch(r"\.bbm-export-[0-9a-f]{32}\.tar\.gz", target.name):
+        raise ValueError("Invalid export destination")
+    # Borg streams directly to gzip, without materialising archive entries on the host.
+    parts = [*_borg_base("export-tar"), "--tar-filter=gzip"]
     strip_components = _selection_root_strip_components(paths)
     if strip_components:
-        extract.extend(["--strip-components", str(strip_components)])
-    extract.extend([f"::{archive}", *paths])
-    script = rf'''
-set -eu
-destination="$1"
-mkdir -p -- "$destination"
-cd -- "$destination"
-exec {shlex.join(extract)}
-'''.strip()
-    command = repository_access_command(job.repository, ["sh", "-c", script, "--", destination])
+        parts.extend(["--strip-components", str(strip_components)])
+    parts.extend([f"::{archive}", destination, *paths])
+    command = repository_access_command(repository, parts)
     command.borg_extract = True
     return command
 

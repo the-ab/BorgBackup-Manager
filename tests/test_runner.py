@@ -401,7 +401,7 @@ def test_existing_file_options_use_the_selected_restore_layout(job):
 
 def test_restore_selection_root_strips_common_parent(job):
     command = restore_command(
-        job, "bbm-job-42-host-2026", ["home/user/Documents/report.pdf"],
+        job.repository, "bbm-job-42-host-2026", ["home/user/Documents/report.pdf"],
         "/srv/restore", True, restore_mode="target", target_layout="selection-root",
     )
     remote = command.argv[-1]
@@ -420,14 +420,15 @@ def test_archive_export_runs_locally_and_flattens_selected_parent(job, monkeypat
     monkeypatch.setattr("app.runner.os.geteuid", lambda: 0)
     job.repository.storage_path = "/repositories/main"
     command = archive_export_command(
-        job, "bbm-job-42-host-2026", ["home/user/Documents/report.pdf"],
-        str(EXPORT_DIR.resolve() / ".work-test"),
+        job.repository, "bbm-job-42-host-2026", ["home/user/Documents/report.pdf"],
+        str(EXPORT_DIR / ".bbm-export-0123456789abcdef0123456789abcdef.tar.gz"),
     )
     assert command.argv[0:4] == ["runuser", "-u", "borg", "--"]
     preview = command.preview
     assert "ssh " not in preview
     assert "--strip-components 3" in preview
-    assert str(EXPORT_DIR.resolve() / ".work-test") in preview
+    assert "export-tar --tar-filter=gzip" in preview
+    assert str(EXPORT_DIR / ".bbm-export-0123456789abcdef0123456789abcdef.tar.gz") in preview
 
 
 def test_managed_repository_uses_repository_specific_device_key(job):
@@ -1169,7 +1170,7 @@ async def test_extract_outlives_command_timeout(job, tmp_path, monkeypatch, mode
     archive = "bbm-job-42-host-2026"
     paths = ["home/user/file"]
     if mode == "export":
-        command = archive_export_command(job, archive, paths, str(EXPORT_DIR.resolve() / ".work-test"))
+        command = archive_export_command(job.repository, archive, paths, str(EXPORT_DIR / ".bbm-export-0123456789abcdef0123456789abcdef.tar.gz"))
     else:
         command = restore_command(
             job, archive, paths, str(tmp_path / "restore"), mode == "dry",

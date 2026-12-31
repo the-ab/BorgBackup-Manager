@@ -999,7 +999,7 @@ class ArchiveExportIn(BaseModel):
     @classmethod
     def valid_archive(cls, value: str) -> str:
         value = value.strip()
-        if not value or value.startswith("-") or "::" in value or any(c in value for c in "\x00\r\n/"):
+        if not value or value == "." or str(path) != value or value.startswith(("-", "/")) or "::" in value or any(c in value for c in "\x00\r\n/"):
             raise ValueError("invalid archive name")
         return value
 
@@ -1008,9 +1008,8 @@ class ArchiveExportIn(BaseModel):
     def valid_paths(cls, values: list[str]) -> list[str]:
         normalized: list[str] = []
         for value in values:
-            value = value.strip().strip("/")
             path = PurePosixPath(value)
-            if not value or value.startswith("-") or ".." in path.parts or any(c in value for c in "\x00\r\n"):
+            if not value or value == "." or str(path) != value or value.startswith(("-", "/")) or ".." in path.parts or any(c in value for c in "\x00\r\n"):
                 raise ValueError("export paths must be relative archive paths without '..'")
             normalized.append(value)
         if not normalized:
