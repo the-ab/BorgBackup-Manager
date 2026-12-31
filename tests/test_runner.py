@@ -401,7 +401,7 @@ def test_existing_file_options_use_the_selected_restore_layout(job):
 
 def test_restore_selection_root_strips_common_parent(job):
     command = restore_command(
-        job.repository, "bbm-job-42-host-2026", ["home/user/Documents/report.pdf"],
+        job, "bbm-job-42-host-2026", ["home/user/Documents/report.pdf"],
         "/srv/restore", True, restore_mode="target", target_layout="selection-root",
     )
     remote = command.argv[-1]

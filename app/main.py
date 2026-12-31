@@ -34,7 +34,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import joinedload
 from sqlalchemy.exc import IntegrityError
 
-from app import archive_exports
+import app.archive_exports as archive_exports
 from app.archive_browser import ArchiveDirectory, archive_browse_status, start_archive_browse, stop_archive_browses
 from app.archive_cache import invalidate_archive_cache, load_archive_cache
 from app.access_logging import configure_access_logging, write_access_event

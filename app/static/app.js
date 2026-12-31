@@ -796,6 +796,7 @@ function resetDepartingView(nextView, reselect = false) {
       updateRunSelectionControls();
       break;
     case 'archives':
+      resetArchiveExports();
       closeArchiveBrowser();
       $('#archive-diff-content-only').checked = $('#archive-diff-content-only').defaultChecked;
       markArchivesStale();
@@ -859,6 +860,7 @@ function goToView(view, updateHash = true, preferredArchive = '', reselect = fal
   }
   if (view !== 'runs') requestViewRefresh();
   else if (refreshInitialized) { stopViewRefresh(); scheduleRefresh(); }
+  if (view === 'archives') refreshArchiveExports();
   if (view === 'releases') loadReleaseNotes();
   if (view === 'help') loadHelpLanguage(currentLanguage());
   if (view === 'profile') loadProfilePage().catch((error) => toast(error.message, true));
@@ -1032,7 +1034,7 @@ function renderRefreshedView(view, changed, background, previousRepos) {
       else renderNotifications();
       break;
     case 'users': renderUsers(); break;
-    case 'archives': renderManagerArchiveMounts(); break;
+    case 'archives': renderManagerArchiveMounts(); updateBrowserActions(); break;
     case 'backups':
       renderBackups();
       renderManagerBackupTask();
@@ -4827,7 +4829,6 @@ function openArchiveBrowser(repositoryId, archive, jobId = 0) {
   $('#archive-browser-error').classList.add('hidden');
   $('#archive-browser-error').textContent = '';
   $('#archive-browser-meta').textContent = `${archive} · ohne FUSE-Mount`;
-  $('#export-browser-selection').disabled = !jobId || !state.repos.find((repo) => repo.id === repositoryId)?.managed;
   browseArchive('');
   $('#archive-browser-panel').scrollIntoView({behavior: 'smooth', block: 'start'});
 }
@@ -4838,6 +4839,7 @@ async function browseArchive(path) {
   const controller = new AbortController();
   archiveBrowseRequest = controller;
   const {signal} = controller;
+  browserAction($('#browser-up'), currentLanguage() === 'en' ? 'Loading folder…' : 'Ordner wird geladen …');
   $('#archive-browser-list').innerHTML = '<div class="empty" role="status">Archivinhalt wird im Hintergrund gelesen …</div>';
   $('#archive-browser-error').classList.add('hidden');
   $('#archive-browser-error').textContent = '';
@@ -4859,7 +4861,7 @@ async function browseArchive(path) {
     const mode = 'direkt im Manager-Container';
     $('#archive-browser-meta').textContent = `${archive} · ${mode} · kein FUSE erforderlich`;
     $('#browser-path').textContent = '/' + state.browserPath;
-    $('#browser-up').disabled = result.parent == null;
+    browserAction($('#browser-up'), result.parent == null ? (currentLanguage() === 'en' ? 'Already at the archive root.' : 'Oberste Archivebene erreicht.') : '');
     $('#browser-up').dataset.parent = result.parent || '';
     const box = $('#archive-browser-list');
     const typeLabels = {directory: 'Verzeichnis', file: 'Datei', symlink: 'Verknüpfung', other: 'Sonstiges'};
@@ -4893,6 +4895,7 @@ async function browseArchive(path) {
     renderBrowserSelection();
   } catch (error) {
     if (signal.aborted) return;
+    browserAction($('#browser-up'), currentLanguage() === 'en' ? 'Folder could not be loaded.' : 'Ordner konnte nicht geladen werden.');
     $('#archive-browser-error').textContent = error.message;
     $('#archive-browser-error').classList.remove('hidden');
     $('#archive-browser-list').innerHTML = '<div class="empty error">Archivinhalt konnte nicht gelesen werden. Die Fehlermeldung bleibt oberhalb sichtbar.</div>';
@@ -4909,48 +4912,134 @@ function closeArchiveBrowser() {
   $('#archive-browser-panel').classList.add('hidden');
 }
 
+let archiveExports = [];
+let archiveExportTimer = null;
+let archiveExportRevision = 0;
+let startingExport = false;
+
+function resetArchiveExports() {
+  archiveExportRevision++;
+  clearTimeout(archiveExportTimer);
+  archiveExports = [];
+  const panel = $('#archive-export-status');
+  panel.replaceChildren();
+  panel.classList.add('hidden');
+}
+
+function browserAction(button, reason) {
+  button.disabled = Boolean(reason);
+  button.title = reason;
+  const hint = document.getElementById(button.id + '-reason');
+  hint.textContent = reason;
+  hint.classList.toggle('hidden', !reason);
+}
+
+function updateBrowserActions() {
+  const browser = state.activeBrowser;
+  if (!browser) return;
+  const en = currentLanguage() === 'en';
+  const empty = state.browserSelection.size ? '' : (en ? 'Select at least one file or folder.' : 'Mindestens eine Datei oder einen Ordner auswählen.');
+  let exportReason = empty;
+  if (state.currentUser?.role !== 'admin') {
+    exportReason = en ? 'Only administrators can export.' : 'Nur Administratoren können exportieren.';
+  } else if (activeManagerArchiveMount(browser.repository_id)) {
+    exportReason = en ? 'Unmount the archive first.' : 'Zuerst das Archiv aushängen.';
+  } else if (startingExport || archiveExports.some((entry) => entry.status === 'running')) {
+    exportReason = en ? 'An export is already running.' : 'Es läuft bereits ein Export.';
+  }
+  browserAction($('#export-browser-selection'), exportReason);
+  browserAction($('#use-browser-selection'), browser.job_id ? empty
+    : (en ? 'Restore requires a matching backup job.' : 'Wiederherstellung erfordert einen eindeutig zugeordneten Backup-Job.'));
+}
+
 function renderBrowserSelection() {
   const paths = [...state.browserSelection].sort();
-  $('#use-browser-selection').disabled = !state.activeBrowser?.job_id || !paths.length;
+  updateBrowserActions();
   $('#browser-selection').innerHTML = paths.length ? paths.map((path) => `<code>${esc(path)}</code>`).join(' ') : 'Noch nichts ausgewählt.';
 }
 
-async function exportBrowserSelection() {
-  if (!state.activeBrowser) return;
-  const paths = [...state.browserSelection].sort();
-  if (!paths.length) return toast('Zuerst mindestens eine Datei oder einen Ordner auswählen', true);
-  const status = $('#archive-export-status');
-  const button = $('#export-browser-selection');
-  status.textContent = 'Export wird im Manager erstellt. Bei größeren Verzeichnissen kann dies dauern …';
-  status.classList.remove('hidden', 'error-state');
-  button.disabled = true;
-  try {
-    const {job_id: jobId, archive} = state.activeBrowser;
-    if (!jobId) throw new Error('Für den Export wird ein Backup-Job dieses verwalteten Repositorys benötigt');
-    const response = await fetch(`/api/jobs/${jobId}/archive-export`, {
-      method: 'POST', credentials: 'same-origin',
-      headers: {'Content-Type': 'application/json', 'X-BBM-Request': '1'},
-      body: JSON.stringify({archive, paths}),
-    });
-    if (!response.ok) {
-      let detail;
-      try { detail = (await response.json()).detail; } catch { detail = response.statusText; }
-      throw new Error(Array.isArray(detail) ? detail.map((item) => item.msg).join(', ') : detail);
-    }
-    const disposition = response.headers.get('Content-Disposition') || '';
-    const match = disposition.match(/filename\*?=(?:UTF-8''|")?([^";]+)/i);
-    const filename = match ? decodeURIComponent(match[1].replace(/"/g, '')) : 'borg-export.tar.gz';
-    const blob = await response.blob();
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement('a');
-    anchor.href = url; anchor.download = filename; document.body.appendChild(anchor); anchor.click(); anchor.remove();
-    setTimeout(() => URL.revokeObjectURL(url), 2000);
-    status.textContent = `${paths.length} Auswahl(en) wurden als ${filename} exportiert.`;
-  } catch (error) {
-    status.textContent = 'Export fehlgeschlagen: ' + error.message;
-    status.classList.add('error-state');
-  } finally { button.disabled = false; }
+function renderArchiveExports() {
+  updateBrowserActions();
+  const panel = $('#archive-export-status');
+  const en = currentLanguage() === 'en';
+  const rows = archiveExports.map((entry) => {
+    const running = entry.status === 'running';
+    const ready = entry.status === 'ready';
+    const downloading = entry.status === 'downloading';
+    const status = running ? (en ? 'Creating TAR.GZ in the background…' : 'TAR.GZ wird im Hintergrund erstellt …')
+      : downloading ? (en ? 'Downloading…' : 'Download läuft …')
+      : ready ? formatBytes(entry.size) + (en ? ' · Available for 30 minutes after completion' : ' · Ab Fertigstellung 30 Minuten verfügbar')
+      : translateMessage(entry.error);
+    const label = running ? (en ? 'Cancel export' : 'Export abbrechen') : (en ? 'Remove' : 'Entfernen');
+    return `<div class="archive-export-row">
+      <div><b>Repository #${Number(entry.repository_id)} · ${esc(entry.archive)}</b>
+      <div class="${entry.status === 'failed' ? 'error' : 'hint'}">${esc(status)}</div></div>
+      ${ready ? `<a download href="/api/archive-exports/${encodeURIComponent(entry.id)}/download">${en ? 'Download TAR.GZ' : 'TAR.GZ herunterladen'}</a>` : ''}
+      ${downloading ? '' : `<button class="secondary" type="button" data-remove-export="${esc(entry.id)}">${label}</button>`}
+    </div>`;
+  }).join('');
+  panel.innerHTML = rows;
+  panel.classList.toggle('hidden', !rows);
 }
+
+async function refreshArchiveExports() {
+  clearTimeout(archiveExportTimer);
+  if (!$('#view-archives').classList.contains('active') || state.currentUser?.role !== 'admin') return;
+  const revision = ++archiveExportRevision;
+  try {
+    const entries = await api('/archive-exports');
+    if (revision !== archiveExportRevision) return;
+    if (JSON.stringify(entries) !== JSON.stringify(archiveExports)) {
+      archiveExports = entries;
+      renderArchiveExports();
+    }
+    const busy = entries.some((item) => ['running', 'downloading'].includes(item.status));
+    if (entries.length) archiveExportTimer = setTimeout(refreshArchiveExports, busy ? 2000 : 30000);
+  } catch (error) {
+    if (revision !== archiveExportRevision) return;
+    toast(error.message, true);
+    if (archiveExports.length) archiveExportTimer = setTimeout(refreshArchiveExports, 10000);
+  }
+}
+
+async function exportBrowserSelection() {
+  const browser = state.activeBrowser;
+  if (!browser || !state.browserSelection.size || $('#export-browser-selection').disabled) return;
+  const paths = [...state.browserSelection].sort();
+  const user = state.currentUser.id;
+  startingExport = true;
+  updateBrowserActions();
+  try {
+    const entry = await api(`/repositories/${browser.repository_id}/archive-export`, {
+      method: 'POST', body: JSON.stringify({archive: browser.archive, paths}),
+    });
+    if (state.currentUser?.id !== user || !$('#view-archives').classList.contains('active')) return;
+    archiveExports = [...archiveExports.filter((item) => item.id !== entry.id), entry];
+    renderArchiveExports();
+    $('#archive-export-status').scrollIntoView({block: 'nearest'});
+  } catch (error) {
+    toast(error.message, true);
+  } finally {
+    startingExport = false;
+    updateBrowserActions();
+    refreshArchiveExports();
+  }
+}
+
+$('#archive-export-status').onclick = async (event) => {
+  const button = event.target.closest('[data-remove-export]');
+  if (button) {
+    try {
+      await api('/archive-exports/' + encodeURIComponent(button.dataset.removeExport), {method: 'DELETE'});
+    } catch (error) {
+      toast(error.message, true);
+    }
+    refreshArchiveExports();
+  } else if (event.target.closest('a[download]')) {
+    clearTimeout(archiveExportTimer);
+    archiveExportTimer = setTimeout(refreshArchiveExports, 1000);
+  }
+};
 
 function restoreTargetAvailable(host) {
   return Boolean(host?.enabled && host.host_key);
