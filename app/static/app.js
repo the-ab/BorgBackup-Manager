@@ -4944,7 +4944,7 @@ function updateBrowserActions() {
     exportReason = en ? 'Only administrators can export.' : 'Nur Administratoren können exportieren.';
   } else if (activeManagerArchiveMount(browser.repository_id)) {
     exportReason = en ? 'Unmount the archive first.' : 'Zuerst das Archiv aushängen.';
-  } else if (startingExport || archiveExports.some((entry) => entry.status === 'running')) {
+  } else if (startingExport || archiveExports.some((entry) => ['running', 'cancelling'].includes(entry.status))) {
     exportReason = en ? 'An export is already running.' : 'Es läuft bereits ein Export.';
   }
   browserAction($('#export-browser-selection'), exportReason);
@@ -4966,7 +4966,9 @@ function renderArchiveExports() {
     const running = entry.status === 'running';
     const ready = entry.status === 'ready';
     const downloading = entry.status === 'downloading';
-    const status = running ? (en ? 'Creating TAR.GZ in the background…' : 'TAR.GZ wird im Hintergrund erstellt …')
+    const cancelling = entry.status === 'cancelling';
+    const status = cancelling ? (en ? 'Cancelling export…' : 'Export wird abgebrochen …')
+      : running ? (en ? 'Creating TAR.GZ in the background…' : 'TAR.GZ wird im Hintergrund erstellt …')
       : downloading ? (en ? 'Downloading…' : 'Download läuft …')
       : ready ? formatBytes(entry.size) + (en ? ' · Available for 30 minutes after completion' : ' · Ab Fertigstellung 30 Minuten verfügbar')
       : translateMessage(entry.error);
@@ -4975,7 +4977,7 @@ function renderArchiveExports() {
       <div><b>Repository #${Number(entry.repository_id)} · ${esc(entry.archive)}</b>
       <div class="${entry.status === 'failed' ? 'error' : 'hint'}">${esc(status)}</div></div>
       ${ready ? `<a download href="/api/archive-exports/${encodeURIComponent(entry.id)}/download">${en ? 'Download TAR.GZ' : 'TAR.GZ herunterladen'}</a>` : ''}
-      ${downloading ? '' : `<button class="secondary" type="button" data-remove-export="${esc(entry.id)}">${label}</button>`}
+      ${downloading || cancelling ? '' : `<button class="secondary" type="button" data-remove-export="${esc(entry.id)}">${label}</button>`}
     </div>`;
   }).join('');
   panel.innerHTML = rows;
@@ -4993,7 +4995,7 @@ async function refreshArchiveExports() {
       archiveExports = entries;
       renderArchiveExports();
     }
-    const busy = entries.some((item) => ['running', 'downloading'].includes(item.status));
+    const busy = entries.some((item) => ['running', 'cancelling', 'downloading'].includes(item.status));
     if (entries.length) archiveExportTimer = setTimeout(refreshArchiveExports, busy ? 2000 : 30000);
   } catch (error) {
     if (revision !== archiveExportRevision) return;
@@ -5006,14 +5008,14 @@ async function exportBrowserSelection() {
   const browser = state.activeBrowser;
   if (!browser || !state.browserSelection.size || $('#export-browser-selection').disabled) return;
   const paths = [...state.browserSelection].sort();
-  const user = state.currentUser.id;
+  const user = state.currentUser.username;
   startingExport = true;
   updateBrowserActions();
   try {
     const entry = await api(`/repositories/${browser.repository_id}/archive-export`, {
       method: 'POST', body: JSON.stringify({archive: browser.archive, paths}),
     });
-    if (state.currentUser?.id !== user || !$('#view-archives').classList.contains('active')) return;
+    if (state.currentUser?.username !== user || !$('#view-archives').classList.contains('active')) return;
     archiveExports = [...archiveExports.filter((item) => item.id !== entry.id), entry];
     renderArchiveExports();
     $('#archive-export-status').scrollIntoView({block: 'nearest'});

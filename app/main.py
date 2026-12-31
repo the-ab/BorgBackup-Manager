@@ -3819,6 +3819,12 @@ def _start_export(repository_id: int, data: ArchiveExportIn, owner: int) -> arch
             raise HTTPException(409, str(exc)) from exc
         # A partial archive is not a successful export.
         if code != 0:
+            if "never matched" in error:
+                raise HTTPException(400, "Mindestens ein ausgewählter Pfad fehlt im Archiv.")
+            if "does not exist" in error and "Archive " in error:
+                raise HTTPException(404, "Das Archiv ist nicht mehr verfügbar.")
+            if "No space left on device" in error:
+                raise HTTPException(400, "Zu wenig Speicherplatz für die Exportdatei.")
             raise borg_operation_error(output, error, code)
 
     return archive_exports.start_export(owner, repository_id, data.archive, len(data.paths), create)
@@ -3843,7 +3849,10 @@ async def download_archive_export(export_id: str, user: AuthUser = Depends(requi
 
 @app.delete("/api/archive-exports/{export_id}", status_code=204)
 async def delete_archive_export(export_id: str, user: AuthUser = Depends(require_admin_access)) -> Response:
-    await archive_exports.remove_export(archive_exports.get_export(user.id, export_id))
+    entry = archive_exports.get_export(user.id, export_id)
+    archive_exports.remove_export(entry)
+    if entry.status == "cancelling":
+        return JSONResponse({"status": entry.status}, status_code=202)
     return Response(status_code=204)
 
 
@@ -3857,7 +3866,7 @@ async def export_archive_selection(
     entry = _start_export(repository_id, data, user.id)
     await asyncio.shield(entry.task)
     if entry.status == "failed":
-        await archive_exports.remove_export(entry)
+        archive_exports.remove_export(entry)
         raise HTTPException(400, entry.error)
     return archive_exports.ExportDownload(entry)
 

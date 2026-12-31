@@ -97,7 +97,7 @@ async def _run(entry: Export, create: Callable[[Path], Awaitable[None]]) -> None
 def start_export(owner: int, repository_id: int, archive: str, count: int,
                  create: Callable[[Path], Awaitable[None]]) -> Export:
     for item in _exports.values():
-        if item.status == "running" and (item.owner == owner or item.repository_id == repository_id):
+        if item.status in {"running", "cancelling"} and (item.owner == owner or item.repository_id == repository_id):
             raise HTTPException(409, "Für dieses Konto oder Repository läuft bereits ein Export.")
     if len(_exports) >= MAX_EXPORTS:
         raise HTTPException(429, "Zu viele Exporte. Entferne abgeschlossene Exporte oder warte, bis sie ablaufen.")
@@ -109,13 +109,16 @@ def start_export(owner: int, repository_id: int, archive: str, count: int,
     return entry
 
 
-async def remove_export(entry: Export) -> None:
+def remove_export(entry: Export) -> None:
     if entry.status == "downloading":
         raise HTTPException(409, "Der Download läuft bereits.")
     if entry.task and not entry.task.done():
-        entry.task.cancel()
-        await asyncio.gather(entry.task, return_exceptions=True)
-    _discard(entry)
+        if entry.status != "cancelling":
+            entry.status = "cancelling"
+            entry.task.add_done_callback(lambda _: _discard(entry))
+            entry.task.cancel()
+    else:
+        _discard(entry)
 
 
 class ExportDownload(FileResponse):
@@ -147,6 +150,7 @@ class ExportDownload(FileResponse):
 
 
 async def stop_exports() -> None:
-    for entry in list(_exports.values()):
-        if entry.status != "downloading":
-            await remove_export(entry)
+    entries = [item for item in _exports.values() if item.status != "downloading"]
+    for entry in entries:
+        remove_export(entry)
+    await asyncio.gather(*(item.task for item in entries if item.task), return_exceptions=True)
