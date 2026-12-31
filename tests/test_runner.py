@@ -1311,3 +1311,27 @@ def test_external_routes_follow_device_without_changing_borg_location(job, monke
     job.repository.extra_env_json = json.dumps(settings)
     with pytest.raises(ValueError):
         backup_command(job)
+
+
+def test_ssh_export_uses_only_manager_credentials_and_exact_selection(job, monkeypatch):
+    repo = job.repository
+    repo.storage_path = None
+    secrets = {"passphrase": "private-pass", "external_ssh_private_key": "private-key",
+               "external_known_hosts": "pinned-host"}
+    monkeypatch.setattr("app.runner.get_repository_secret", lambda repository, field: secrets.get(field))
+    destination = str(EXPORT_DIR / ".bbm-export-0123456789abcdef0123456789abcdef.tar.gz")
+    paths = ["mnt/Bücher & Fotos", "mnt/Leere Ordner"]
+    cmd = archive_export_command(repo, "foreign", paths, destination)
+    assert cmd.env["BORG_REPO"] == repo.location
+    assert cmd.argv[-4:] == ["::foreign", destination, *paths]
+    assert "export-tar --tar-filter=gzip --strip-components 1" in cmd.preview
+    assert cmd.manager_cache_repository_id == repo.id and cmd.stdin_controlled_cancel
+    assert cmd.stdin_data and cmd.borg_extract
+    for secret in secrets.values():
+        assert secret not in str((cmd.argv, cmd.preview, cmd.env))
+    for target in ("/tmp/wrong.tar.gz", str(EXPORT_DIR / "../escape.tar.gz"), str(EXPORT_DIR / "other")):
+        with pytest.raises(ValueError):
+            archive_export_command(repo, "foreign", paths, target)
+    secrets.pop("external_known_hosts")
+    with pytest.raises(ValueError, match="known_hosts"):
+        archive_export_command(repo, "foreign", paths, destination)

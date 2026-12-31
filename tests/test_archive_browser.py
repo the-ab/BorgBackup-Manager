@@ -93,3 +93,153 @@ def test_browse_background_surfaces_repository_error(monkeypatch):
             time.sleep(.02)
         assert response.status_code == 400
         assert response.json()["detail"].startswith("Verwaltetes Repository fehlt")
+
+
+def _await_export(client, auth, export_id, status):
+    for _ in range(150):
+        exports = client.get("/api/archive-exports", headers=auth).json()
+        entry = next((e for e in exports if e["id"] == export_id), None)
+        if (entry and entry["status"] == status) or (entry is None and status is None):
+            return entry
+        time.sleep(.01)
+    raise AssertionError((status, exports))
+
+
+def test_background_export_is_private_and_does_not_require_a_job(monkeypatch, tmp_path):
+    import io
+    import tarfile
+    from app.security_store import AuthUser
+
+    monkeypatch.setattr(main_module.archive_exports, "EXPORT_DIR", tmp_path)
+    started, release = threading.Event(), threading.Event()
+
+    def prepare(repo, data, path):
+        assert repo == 17 and data.paths == ["mnt/Öl & Wasser"]
+        return path
+
+    async def execute(repo, path):
+        assert repo == 17 and path.parent == tmp_path
+        started.set()
+        while not release.is_set():
+            await asyncio.sleep(.01)
+        with tarfile.open(path, "w:gz") as tar:
+            info = tarfile.TarInfo("Öl & Wasser/test")
+            info.size = 3
+            tar.addfile(info, io.BytesIO(b"abc"))
+        return 0, "", ""
+
+    monkeypatch.setattr(main_module, "_prepare_export", prepare)
+    monkeypatch.setattr(main_module, "execute_interactive", execute)
+    url = "/api/repositories/17/archive-export"
+    base = "/api/archive-exports"
+    data = {"archive": "unassigned", "paths": ["mnt/Öl & Wasser"]}
+    auth = admin_headers()
+    headers = {"X-BBM-Request": "1"}
+    with TestClient(main_module.app) as client:
+        assert client.post(url, json=data, headers=headers).status_code == 401
+        assert client.post(url, json=data, headers={"Cookie": auth["Cookie"]}).status_code == 403
+        for path in ("..", ".", "-option", "/etc", "a/../b", "foo\nbad", ""):
+            assert client.post(url, json={**data, "paths": [path]}, headers=auth).status_code == 422
+        result = client.post(url, json=data, headers=auth)
+        assert result.status_code == 202
+        assert started.wait(1)
+        key = result.json()["id"]
+        target = f"{base}/{key}"
+        download = target + "/download"
+        assert client.get(download, headers=auth).status_code == 409
+        assert client.post(url, json=data, headers=auth).status_code == 409
+        assert client.get(base).status_code == 401
+        assert client.get(download).status_code == 401
+        release.set()
+        entry = _await_export(client, auth, key, "ready")
+        assert entry["size"] > 0 and str(tmp_path) not in str(entry)
+        overrides = main_module.app.dependency_overrides
+        try:
+            overrides[main_module.require_token] = lambda: AuthUser(5001, "other", "admin", True, False)
+            assert client.get(base).json() == []
+            assert client.get(download).status_code == 404
+            assert client.delete(target, headers=headers).status_code == 404
+            overrides[main_module.require_token] = lambda: AuthUser(5002, "viewer", "user", True, False)
+            assert client.get(base).status_code == 403
+            assert client.get(download).status_code == 403
+            assert client.post(url, json=data, headers=headers).status_code == 403
+        finally:
+            overrides.pop(main_module.require_token, None)
+        partial = client.get(download, headers={**auth, "Range": "bytes=0-9"})
+        assert partial.status_code == 206 and len(partial.content) == 10
+        result = client.get(download, headers=auth)
+        assert result.status_code == 200 and result.headers["content-type"] == "application/gzip"
+        assert "no-store" in result.headers["cache-control"]
+        assert "bbm-export-unassigned.tar.gz" in result.headers["content-disposition"]
+        with tarfile.open(fileobj=io.BytesIO(result.content), mode="r:gz") as tar:
+            assert tar.extractfile("Öl & Wasser/test").read() == b"abc"
+        assert client.get(download, headers=auth).status_code == 404
+        assert not list(tmp_path.iterdir())
+
+
+def test_export_failure_expiry_cancellation_and_restart_cleanup(monkeypatch, tmp_path):
+    import gzip
+
+    exports = main_module.archive_exports
+    monkeypatch.setattr(exports, "EXPORT_DIR", tmp_path)
+    monkeypatch.setattr(exports, "EXPORT_LIFETIME", .4)
+    monkeypatch.setattr(main_module, "_prepare_export", lambda repo, data, path: (data.archive, path))
+    orphan = tmp_path / (".bbm-export-" + "0" * 32 + ".tar.gz")
+    orphan.touch()
+    other = tmp_path / "other.tar.gz"
+    other.touch()
+    started, stopping, release = threading.Event(), threading.Event(), threading.Event()
+
+    async def execute(repo, command):
+        archive, path = command
+        path.write_bytes(gzip.compress(bytes(512)))
+        if archive == "wait":
+            started.set()
+            try:
+                await asyncio.sleep(10)
+            finally:
+                stopping.set()
+                while not release.is_set():
+                    await asyncio.sleep(.01)
+        if archive == "partial":
+            return 1, "", "Include pattern 'foo' never matched."
+        if archive == "exception":
+            raise ValueError("private diagnostic")
+        if archive == "expire":
+            path.write_bytes(gzip.compress(b"x" * 512))
+        return 0, "", ""
+
+    monkeypatch.setattr(main_module, "execute_interactive", execute)
+    base = "/api/archive-exports"
+    auth = admin_headers()
+    with TestClient(main_module.app) as client:
+        def start(name):
+            r = client.post("/api/repositories/4/archive-export", headers=auth,
+                            json={"archive": name, "paths": ["folder"]})
+            assert r.status_code == 202
+            return r.json()["id"]
+
+        assert not orphan.exists() and other.exists()
+        for name in ["partial", "exception", "empty"]:
+            key = start(name)
+            item = _await_export(client, auth, key, "failed")
+            assert item["error"] and "private diagnostic" not in str(item)
+            assert client.get(f"{base}/{key}/download", headers=auth).status_code == 409
+            assert client.delete(f"{base}/{key}", headers=auth).status_code == 204
+            assert list(tmp_path.iterdir()) == [other]
+        key = start("expire")
+        _await_export(client, auth, key, "ready")
+        _await_export(client, auth, key, None)
+        assert list(tmp_path.iterdir()) == [other]
+        key = start("wait")
+        try:
+            assert started.wait(1)
+            assert client.delete(f"{base}/{key}", headers=auth).status_code == 202
+            assert stopping.wait(1)
+            _await_export(client, auth, key, "cancelling")
+        finally:
+            release.set()
+        _await_export(client, auth, key, None)
+        assert list(tmp_path.iterdir()) == [other]
+        start("wait")
+    assert list(tmp_path.iterdir()) == [other]
