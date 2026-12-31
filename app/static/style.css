@@ -114,10 +114,6 @@ code, pre { font-family: "SFMono-Regular", Consolas, "Liberation Mono", monospac
   box-shadow: var(--shadow);
 }
 .login-card h1 { margin: 6px 0 6px; font-size: clamp(1.65rem, 4vw, 2.25rem); line-height: 1.15; }
-.login-notice { margin-top: 12px; color: var(--muted); font-size: .85rem; line-height: 1.5; }
-.login-notice summary { cursor: pointer; text-align: center; color: var(--text); }
-.login-notice p { margin: 12px 0; }
-.login-notice a { color: inherit; text-decoration: underline; }
 .login-version { margin: 14px 0 0; color: var(--muted); font-size: .78rem; text-align: center; }
 .brand-mark {
   display: grid;
@@ -443,6 +439,12 @@ details > :not(summary) { margin-left: 12px; margin-right: 12px; }
 
 
 .restore-grid { display: grid; grid-template-columns: minmax(340px, .8fr) minmax(420px, 1.2fr); gap: 18px; }
+.browser-action { display: grid; align-content: start; gap: 5px; align-self: start; }
+.browser-action small { max-width: 32ch; overflow-wrap: anywhere; }
+.archive-export-row { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.archive-export-row > div { flex: 1 1 220px; min-width: 0; overflow-wrap: anywhere; }
+.archive-export-row + .archive-export-row { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border); }
+.archive-export-row a { color: var(--text); text-decoration: underline; }
 .archive-toolbar, .browser-toolbar, .archive-compare { display: flex; flex-wrap: wrap; align-items: end; gap: 10px; }
 .archive-browser-list { min-height: 240px; max-height: 500px; overflow: auto; border: 1px solid var(--line); border-radius: 9px; }
 .archive-check { display: grid; grid-template-columns: auto minmax(0,1fr) auto; align-items: center; gap: 10px; padding: 9px 11px; border-bottom: 1px solid var(--line); }
@@ -660,7 +662,7 @@ body.compact .panel { padding: 15px; }
 @media (max-width: 520px) {
   
   .job-more-grid { padding-inline: 8px; }
-  .browser-toolbar > button { width: 100%; }
+  .browser-action button { width: 100%; }
   #browser-path { width: 100%; overflow-wrap: anywhere; }
 }
 

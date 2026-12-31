@@ -224,7 +224,7 @@ const ctx = {
   state:{restoreArchiveRequest:{jobId:4},entityEditForm:{}},dirtyViews:new Set(["hosts","restore"]),
   hideToast(){}, resetHostForm:()=>resets.push("host"),resetHostSshActionForm:()=>resets.push("action"),
   closeEntityEditDialog:()=>{ctx.state.entityEditForm=null;resets.push("dialog")},
-  closeArchiveBrowser:()=>resets.push("close"),markArchivesStale:()=>resets.push("stale"),
+  resetArchiveExports:()=>resets.push("exports"),closeArchiveBrowser:()=>resets.push("close"),markArchivesStale:()=>resets.push("stale"),
   toggleRestoreDestination(){},renderRestoreTargets(){}
 };
 vm.createContext(ctx);
@@ -236,12 +236,12 @@ assert.deepEqual(resets,["dialog","host","action"]);
 assert(!ctx.dirtyViews.has("hosts"));
 current.id="view-archives";
 ctx.resetDepartingView("restore");
-assert.deepEqual(resets.slice(3),["close","stale"]);
+assert.deepEqual(resets.slice(3),["exports","close","stale"]);
 assert(ctx.dirtyViews.has("restore"));
 assert.equal(restore.elements.target_host_id.value,"11");
 current.id="view-restore";
 ctx.resetDepartingView("jobs");
-assert.deepEqual(resets.slice(5),["restore","archive"]);
+assert.deepEqual(resets.slice(6),["restore","archive"]);
 assert.equal(restore.elements.target_host_id.value,"");
 assert.equal(ctx.state.restoreArchiveRequest,null);
 assert(!ctx.dirtyViews.has("restore"));

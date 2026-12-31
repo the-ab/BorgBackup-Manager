@@ -420,14 +420,15 @@ def test_archive_export_runs_locally_and_flattens_selected_parent(job, monkeypat
     monkeypatch.setattr("app.runner.os.geteuid", lambda: 0)
     job.repository.storage_path = "/repositories/main"
     command = archive_export_command(
-        job, "bbm-job-42-host-2026", ["home/user/Documents/report.pdf"],
-        str(EXPORT_DIR.resolve() / ".work-test"),
+        job.repository, "bbm-job-42-host-2026", ["home/user/Documents/report.pdf"],
+        str(EXPORT_DIR / ".bbm-export-0123456789abcdef0123456789abcdef.tar.gz"),
     )
     assert command.argv[0:4] == ["runuser", "-u", "borg", "--"]
     preview = command.preview
     assert "ssh " not in preview
     assert "--strip-components 3" in preview
-    assert str(EXPORT_DIR.resolve() / ".work-test") in preview
+    assert "export-tar --tar-filter=gzip" in preview
+    assert str(EXPORT_DIR / ".bbm-export-0123456789abcdef0123456789abcdef.tar.gz") in preview
 
 
 def test_managed_repository_uses_repository_specific_device_key(job):
@@ -1169,7 +1170,7 @@ async def test_extract_outlives_command_timeout(job, tmp_path, monkeypatch, mode
     archive = "bbm-job-42-host-2026"
     paths = ["home/user/file"]
     if mode == "export":
-        command = archive_export_command(job, archive, paths, str(EXPORT_DIR.resolve() / ".work-test"))
+        command = archive_export_command(job.repository, archive, paths, str(EXPORT_DIR / ".bbm-export-0123456789abcdef0123456789abcdef.tar.gz"))
     else:
         command = restore_command(
             job, archive, paths, str(tmp_path / "restore"), mode == "dry",
@@ -1310,3 +1311,30 @@ def test_external_routes_follow_device_without_changing_borg_location(job, monke
     job.repository.extra_env_json = json.dumps(settings)
     with pytest.raises(ValueError):
         backup_command(job)
+
+
+def test_ssh_export_uses_only_manager_credentials_and_exact_selection(job, monkeypatch):
+    repo = job.repository
+    repo.storage_path = None
+    secrets = {"passphrase": "private-pass", "external_ssh_private_key": "private-key",
+               "external_known_hosts": "pinned-host"}
+    monkeypatch.setattr("app.runner.get_repository_secret", lambda repository, field: secrets.get(field))
+    destination = str(EXPORT_DIR / ".bbm-export-0123456789abcdef0123456789abcdef.tar.gz")
+    paths = ["mnt/Bücher & Fotos", "mnt/Leere Ordner", "mnt/Name "]
+    cmd = archive_export_command(repo, "foreign", paths, destination)
+    assert cmd.env["BORG_REPO"] == repo.location
+    assert cmd.argv[-5:] == ["::foreign", destination, *paths]
+    for invalid in ("/mnt/file", "mnt/../file", "mnt//file", "-option", "."):
+        with pytest.raises(ValueError):
+            archive_export_command(repo, "foreign", [invalid], destination)
+    assert "export-tar --tar-filter=gzip --strip-components 1" in cmd.preview
+    assert cmd.manager_cache_repository_id == repo.id and cmd.stdin_controlled_cancel
+    assert cmd.stdin_data and cmd.borg_extract
+    for secret in secrets.values():
+        assert secret not in str((cmd.argv, cmd.preview, cmd.env))
+    for target in ("/tmp/wrong.tar.gz", str(EXPORT_DIR / "../escape.tar.gz"), str(EXPORT_DIR / "other")):
+        with pytest.raises(ValueError):
+            archive_export_command(repo, "foreign", paths, target)
+    secrets.pop("external_known_hosts")
+    with pytest.raises(ValueError, match="known_hosts"):
+        archive_export_command(repo, "foreign", paths, destination)

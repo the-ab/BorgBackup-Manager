@@ -1,8 +1,8 @@
-# BorgBackup Manager 1.5.8
+# BorgBackup Manager 1.5.9
 
-**Updating to 1.5.8**
+**Updating to 1.5.9**
 
-The sign-in page and manual now explain warranty and liability limits. The backup upload form explains how it handles duplicate filenames. Reload open tabs after updating. No new Compose variables are required.
+The archive browser exports selected files and folders from managed and external SSH repositories in the background. Disabled buttons now explain why an action is unavailable. The warranty and liability notice remains in the manual and no longer appears at sign-in. Reload open tabs after updating. No new Compose variables are required.
 
 Each release pairs an update ZIP with a prebuilt GHCR image from the same commit.
 
@@ -31,7 +31,7 @@ Keep independent copies of your backups. Check their integrity regularly and tes
 - Managed-repository service: integrated OpenSSH with restricted `borg serve`
 - Persistent application data: `/docker_data/borgbackup-manager/data` by default
 - Persistent managed repositories: `/docker_data/borgbackup-manager/repositories` by default
-- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.5.8`
+- Published GHCR image: `ghcr.io/the-ab/borgbackup-manager:latest` or pinned `ghcr.io/the-ab/borgbackup-manager:v1.5.9`
 - Local source build: `borgbackup-manager:latest`
 - Default timezone: `Europe/Berlin`
 - Container name: `borgbackup-manager`
@@ -54,7 +54,7 @@ BorgBackup-Manager/
 Only the ZIP filename contains the version, for example:
 
 ```text
-BorgBackup-Manager-1.5.8.zip
+BorgBackup-Manager-1.5.9.zip
 ```
 
 The documentation naming convention is:
@@ -111,7 +111,7 @@ External repository administration
 Web UI -> Borg 1.4 inside the manager -> SSH -> external repository
 ```
 
-Backup and restore operations run on the relevant device because that is where source and destination paths exist. Archive listing, archive information, check, prune, compact, diff, rename, delete, browser and export operations for managed repositories run directly inside the manager container.
+Backup and restore operations run on the relevant device because that is where source and destination paths exist. Archive listing, archive information, check, prune, compact, diff, rename, delete, browser and export operations for managed and external SSH repositories run directly inside the manager container.
 
 ## Borg compatibility
 
@@ -390,6 +390,10 @@ The archive browser is structured like a file browser and uses Borg JSON metadat
 - symbolic-link targets,
 - export and restore of selected paths.
 
+Under **Archives**, browse an archive, select the files or folders and choose **Export selection (.tar.gz)**. The manager uses its verified repository access, including for external SSH repositories without a matching backup job. Restoring to a device still requires a matching job.
+
+The manager writes the compressed file to `/data/exports` in the background. Make sure the manager has enough space for the file. You can leave the page or reload it. Return to **Archives** with the same administrator account and choose **Download TAR.GZ**. The download is available for 30 minutes after completion and is removed after a full transfer. Choose **Cancel export** to stop a running task. Restarting the manager discards running and prepared exports. The original Borg archive stays intact.
+
 An administrator can also mount one archive from a locally managed repository read-only below `BBM_ARCHIVE_MOUNT_PATH` by default. The normal Compose configuration provides `/dev/fuse`, `SYS_ADMIN`, the AppArmor allowance, and `rshared` mount propagation. External SSH repositories are deliberately excluded in this release. At most one mount is active per repository; repository runs wait and archive cleanup, compact, deletion, and rename remain blocked until unmount. Active mounts are shown in a dedicated panel and `/data/exports` remains reserved for temporary TAR.GZ downloads.
 
 ## Restore
@@ -489,7 +493,7 @@ Two separate deployment paths are provided.
 
 ```bash
 cd /opt
-unzip /path/BorgBackup-Manager-1.5.8.zip
+unzip /path/BorgBackup-Manager-1.5.9.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh recovery.sh restore-backup.sh
 bash install.sh
@@ -537,7 +541,7 @@ docker compose up -d
 
 `/data/exports` remains reserved for temporary TAR.GZ downloads; real mounts are kept separately below `/archive-mounts` and propagated to the host path.
 
-The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.5.8` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
+The standalone Compose file uses `ghcr.io/the-ab/borgbackup-manager:${BBM_IMAGE_TAG}`. `BBM_IMAGE_TAG=latest` follows the current published image; pin the current release as `v1.5.9` for reproducible deployments. On first start the entrypoint safely initializes a fresh empty repository mount that Docker created as `root`. Existing non-empty repository data is never recursively re-owned automatically; correct host ownership, group permissions or ACLs instead. See [`INSTALLATION.md`](INSTALLATION.md) for the complete procedure.
 
 Default endpoints and paths:
 
@@ -547,23 +551,23 @@ Repository SSH:  SERVER:2222
 Data:            /docker_data/borgbackup-manager/data
 Repositories:    /docker_data/borgbackup-manager/repositories
 Local build:     borgbackup-manager:latest
-GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.5.8
+GHCR:            ghcr.io/the-ab/borgbackup-manager:latest or :v1.5.9
 Container:       borgbackup-manager
 ```
 
 ## Update
 
-BorgBackup Manager v1.5.8 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
+BorgBackup Manager v1.5.9 keeps v1.3.5 as the one-time compatibility boundary. Every regularly started v1.3.5 installation is accepted directly. Harmless surplus tables or columns left by earlier upgrades, including the old `archive_mounts` table, are normalized automatically and no manual SQLite intervention is required. Very old installations may no longer update directly because historical database, API, updater and file-format migrations are no longer shipped.
 
 Before updating from v1.3.5, create and verify a fresh encrypted manager backup, verify the release ZIP and SHA-256 file, then run the normal updater. A separate database cleanup or manual table removal is not required for a normally running v1.3.5 installation:
 
 ```bash
 bash update.sh \
-  --file updates/BorgBackup-Manager-1.5.8.zip \
+  --file updates/BorgBackup-Manager-1.5.9.zip \
   --sha256 <SHA-256>
 ```
 
-An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.5.8 installation and restore a supported manager backup created by v1.3.5 or newer. v1.5.8 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
+An installation below v1.3.5 must first be brought to the final v1.3.5 state. If that is not possible, use a clean v1.5.9 installation and restore a supported manager backup created by v1.3.5 or newer. v1.5.9 accepts complete v1.3.5 schemas and removes unused surplus objects only after every current table has been copied and verified; genuinely missing current tables or columns remain unsupported.
 
 ## Recovery
 

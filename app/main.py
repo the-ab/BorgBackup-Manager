@@ -12,7 +12,6 @@ import shutil
 import socket
 import sqlite3
 import subprocess
-import tarfile
 import threading
 import time
 import unicodedata
@@ -35,6 +34,7 @@ from sqlalchemy import delete, func, select, text
 from sqlalchemy.orm import joinedload
 from sqlalchemy.exc import IntegrityError
 
+import app.archive_exports as archive_exports
 from app.archive_browser import ArchiveDirectory, archive_browse_status, start_archive_browse, stop_archive_browses
 from app.archive_cache import invalidate_archive_cache, load_archive_cache
 from app.access_logging import configure_access_logging, write_access_event
@@ -1207,6 +1207,7 @@ async def lifespan(_: FastAPI):
         recover_pending_restore()
     initialize_manager_database()
     EXPORT_DIR.mkdir(parents=True, exist_ok=True)
+    archive_exports.clean_interrupted_exports()
     reconcile_manager_archive_mounts()
     initialize_security_store()
     run_pending_manager_vacuum(engine)
@@ -1234,6 +1235,7 @@ async def lifespan(_: FastAPI):
             await health_watch_task
         except asyncio.CancelledError:
             pass
+        await archive_exports.stop_exports()
         await stop_archive_browses()
         scheduler.shutdown(wait=False)
         loop.set_exception_handler(previous_exception_handler)
@@ -3802,51 +3804,74 @@ async def browse_archive(job_id: int, archive: str, path: str = "") -> dict:
     }
 
 
-def _remove_export_artifacts(archive_path: Path, work_path: Path) -> None:
-    try:
-        archive_path.unlink(missing_ok=True)
-    finally:
-        shutil.rmtree(work_path, ignore_errors=True)
-
-
-@app.post("/api/jobs/{job_id}/archive-export", dependencies=admin_protected)
-async def export_archive_selection(job_id: int, data: ArchiveExportIn) -> FileResponse:
+def _prepare_export(repository_id: int, data: ArchiveExportIn, path: Path):
     with SessionLocal() as db:
-        job = load_job_with_connections(db, job_id, require_client_access=False)
-        repository_id = job.repository_id
-    if not await archive_exists(job, data.archive):
-        raise HTTPException(404, "Archive not found in this repository")
+        repository = load_repository_with_access(db, repository_id)
+        return archive_export_command(repository, data.archive, data.paths, str(path))
 
-    EXPORT_DIR.mkdir(parents=True, exist_ok=True)
-    token = secrets.token_hex(10)
-    work_path = EXPORT_DIR / f".work-{token}"
-    safe_archive = re.sub(r"[^A-Za-z0-9._-]+", "-", data.archive).strip("-.")[:80] or "archive"
-    download_name = f"bbm-export-{safe_archive}.tar.gz"
-    archive_path = EXPORT_DIR / f".{token}-{download_name}"
-    try:
-        command = archive_export_command(job, data.archive, data.paths, str(work_path))
-        code, output, error = await execute_interactive(repository_id, command)
-        if code not in {0, 1}:
+
+def _start_export(repository_id: int, data: ArchiveExportIn, owner: int) -> archive_exports.Export:
+    async def create(path: Path) -> None:
+        command = await asyncio.to_thread(_prepare_export, repository_id, data, path)
+        try:
+            code, output, error = await execute_interactive(repository_id, command)
+        except ActiveArchiveMountError as exc:
+            raise HTTPException(409, str(exc)) from exc
+        # A partial archive is not a successful export.
+        if code != 0:
+            if "never matched" in error:
+                raise HTTPException(400, "Mindestens ein ausgewählter Pfad fehlt im Archiv.")
+            if "does not exist" in error and "Archive " in error:
+                raise HTTPException(404, "Das Archiv ist nicht mehr verfügbar.")
+            if ("connection closed by remote host" in error.lower()
+                    and path.is_file() and path.stat().st_size):
+                raise HTTPException(400, "Die SSH-Verbindung wurde während des Exports unterbrochen. Die unvollständige Datei wurde verworfen.")
+            if "No space left on device" in error:
+                raise HTTPException(400, "Zu wenig Speicherplatz für die Exportdatei.")
             raise borg_operation_error(output, error, code)
-        children = sorted(work_path.iterdir(), key=lambda item: item.name.casefold()) if work_path.is_dir() else []
-        if not children:
-            raise HTTPException(400, "Borg did not export any selected file or directory")
-        with tarfile.open(archive_path, "w:gz", format=tarfile.PAX_FORMAT) as bundle:
-            for child in children:
-                bundle.add(child, arcname=child.name, recursive=True)
-    except HTTPException:
-        _remove_export_artifacts(archive_path, work_path)
-        raise
-    except (OSError, ValueError, tarfile.TarError) as exc:
-        _remove_export_artifacts(archive_path, work_path)
-        raise HTTPException(400, str(exc)) from exc
 
-    return FileResponse(
-        archive_path,
-        filename=download_name,
-        media_type="application/gzip",
-        background=BackgroundTask(_remove_export_artifacts, archive_path, work_path),
-    )
+    return archive_exports.start_export(owner, repository_id, data.archive, len(data.paths), create)
+
+
+@app.post("/api/repositories/{repository_id}/archive-export", status_code=202)
+async def queue_archive_export(
+    repository_id: int, data: ArchiveExportIn, user: AuthUser = Depends(require_admin_access),
+) -> dict:
+    return _start_export(repository_id, data, user.id).public()
+
+
+@app.get("/api/archive-exports")
+async def archive_export_list(user: AuthUser = Depends(require_admin_access)) -> list[dict]:
+    return archive_exports.list_exports(user.id)
+
+
+@app.get("/api/archive-exports/{export_id}/download")
+async def download_archive_export(export_id: str, user: AuthUser = Depends(require_admin_access)) -> FileResponse:
+    return archive_exports.ExportDownload(archive_exports.get_export(user.id, export_id))
+
+
+@app.delete("/api/archive-exports/{export_id}", status_code=204)
+async def delete_archive_export(export_id: str, user: AuthUser = Depends(require_admin_access)) -> Response:
+    entry = archive_exports.get_export(user.id, export_id)
+    archive_exports.remove_export(entry)
+    if entry.status == "cancelling":
+        return JSONResponse({"status": entry.status}, status_code=202)
+    return Response(status_code=204)
+
+
+@app.post("/api/jobs/{job_id}/archive-export")
+async def export_archive_selection(
+    job_id: int, data: ArchiveExportIn, user: AuthUser = Depends(require_admin_access),
+) -> FileResponse:
+    """Compatibility for callers expecting a file from the original job endpoint."""
+    with SessionLocal() as db:
+        repository_id = load_job_with_connections(db, job_id, require_client_access=False).repository_id
+    entry = _start_export(repository_id, data, user.id)
+    await asyncio.shield(entry.task)
+    if entry.status == "failed":
+        archive_exports.remove_export(entry)
+        raise HTTPException(400, entry.error)
+    return archive_exports.ExportDownload(entry)
 
 
 async def wait_for_archive_mount_state(

@@ -1,8 +1,8 @@
-# Installation and Operations — BorgBackup Manager 1.5.8
+# Installation and Operations — BorgBackup Manager 1.5.9
 
-**Updating to 1.5.8**
+**Updating to 1.5.9**
 
-The sign-in page and manual now explain warranty and liability limits. The backup upload form explains how it handles duplicate filenames. Reload open tabs after updating. No new Compose variables are required.
+The archive browser exports selected files and folders from managed and external SSH repositories in the background. Disabled buttons now explain why an action is unavailable. The warranty and liability notice remains in the manual and no longer appears at sign-in. Reload open tabs after updating. No new Compose variables are required.
 
 German instructions are available in [`INSTALLATION.de.md`](INSTALLATION.de.md).
 
@@ -26,7 +26,7 @@ The container build requires Borg 1.4.5 or later. Update Borg on restore targets
 The ZIP filename contains the version while the directory inside does not:
 
 ```text
-BorgBackup-Manager-1.5.8.zip
+BorgBackup-Manager-1.5.9.zip
 `-- BorgBackup-Manager/
 ```
 
@@ -34,7 +34,7 @@ Install under `/opt`:
 
 ```bash
 cd /opt
-unzip /path/BorgBackup-Manager-1.5.8.zip
+unzip /path/BorgBackup-Manager-1.5.9.zip
 cd BorgBackup-Manager
 chmod +x install.sh update.sh recovery.sh restore-backup.sh
 ```
@@ -42,7 +42,7 @@ chmod +x install.sh update.sh recovery.sh restore-backup.sh
 Verify the checksum before installation:
 
 ```bash
-sha256sum -c /path/BorgBackup-Manager-1.5.8.zip.sha256
+sha256sum -c /path/BorgBackup-Manager-1.5.9.zip.sha256
 ```
 
 ## 3. Guided installation
@@ -125,7 +125,7 @@ docker compose ps
 docker compose logs --tail=200 borg-manager
 ```
 
-`BBM_IMAGE_TAG=latest` selects `ghcr.io/the-ab/borgbackup-manager:latest`. Pin `BBM_IMAGE_TAG=v1.5.8` for a controlled and reproducible release. Update an image-only deployment by changing the tag when required, running `docker compose pull`, and recreating it with `docker compose up -d`; persistent host paths remain unchanged.
+`BBM_IMAGE_TAG=latest` selects `ghcr.io/the-ab/borgbackup-manager:latest`. Pin `BBM_IMAGE_TAG=v1.5.9` for a controlled and reproducible release. Update an image-only deployment by changing the tag when required, running `docker compose pull`, and recreating it with `docker compose up -d`; persistent host paths remain unchanged.
 
 During first start the entrypoint checks `/repositories` using `BBM_BORG_UID` and `BBM_BORG_GID`. If the mount is empty and is owned by `root` only because Docker created the host directory, only the mount root is assigned to the configured UID/GID and receives owner read/write/execute access. The entrypoint never runs recursive `chown` on repositories. Existing non-empty data therefore requires correct host ownership, group permissions or ACLs. NFS deployments with `root_squash` must configure matching numeric UID/GID or server-side permissions.
 
@@ -480,6 +480,10 @@ The browser provides breadcrumb navigation, directories first and metadata colum
 
 Select files or directories for export or restore. Borg JSON is parsed strictly; harmless SSH/wrapper lines around the JSON are tolerated, but output without a valid Borg document remains an error.
 
+Under **Archives**, browse an archive, select the files or folders and choose **Export selection (.tar.gz)**. The manager uses its verified repository access, including for external SSH repositories without a matching backup job. Restoring to a device still requires a matching job.
+
+The manager writes the compressed file to `/data/exports` in the background. Make sure the manager has enough space for the file. You can leave the page or reload it. Return to **Archives** with the same administrator account and choose **Download TAR.GZ**. The download is available for 30 minutes after completion and is removed after a full transfer. Choose **Cancel export** to stop a running task. Restarting the manager discards running and prepared exports. The original Borg archive stays intact.
+
 ## 17. Restore
 
 Restore modes:
@@ -576,17 +580,17 @@ System diagnostics include repository filesystem usage, Web-user permissions, SS
 
 ### Supported baseline
 
-v1.5.8 keeps v1.3.5 as the one-time backward-compatibility cutoff. Every regularly started v1.3.5 installation can update directly. Historical update helpers, additive pre-v1.3.5 schema migrations, old public API aliases and obsolete backup formats are no longer included.
+v1.5.9 keeps v1.3.5 as the one-time backward-compatibility cutoff. Every regularly started v1.3.5 installation can update directly. Historical update helpers, additive pre-v1.3.5 schema migrations, old public API aliases and obsolete backup formats are no longer included.
 
 Before updating, create and verify a fresh encrypted manager backup and verify the new ZIP with its SHA-256 file. A separate cleanup or manual SQLite command is not required for a normally running v1.3.5 installation. Then run:
 
 ```bash
 bash update.sh \
-  --file updates/BorgBackup-Manager-1.5.8.zip \
+  --file updates/BorgBackup-Manager-1.5.9.zip \
   --sha256 <SHA-256>
 ```
 
-The updater rejects a source version below v1.3.5. At startup, v1.5.8 accepts every complete v1.3.5 manager and security schema, creates restricted safety copies, copies all current tables into the exact current schema, verifies row counts, SHA-256 content digests, foreign keys and SQLite integrity, and only then removes unused surplus objects such as `archive_mounts`. Missing current tables or columns still identify a genuinely older unsupported structure. If an older installation cannot first reach v1.3.5, deploy v1.5.8 cleanly and restore a supported v1.3.5-or-newer manager backup.
+The updater rejects a source version below v1.3.5. At startup, v1.5.9 accepts every complete v1.3.5 manager and security schema, creates restricted safety copies, copies all current tables into the exact current schema, verifies row counts, SHA-256 content digests, foreign keys and SQLite integrity, and only then removes unused surplus objects such as `archive_mounts`. Missing current tables or columns still identify a genuinely older unsupported structure. If an older installation cannot first reach v1.3.5, deploy v1.5.9 cleanly and restore a supported v1.3.5-or-newer manager backup.
 
 ## 23. Health checks
 
