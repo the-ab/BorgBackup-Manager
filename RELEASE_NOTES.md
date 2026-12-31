@@ -1,5 +1,13 @@
 # Release Notes
 
+## v1.5.9 — Background TAR.GZ exports from SSH repositories
+
+The archive browser exports selected files and folders from managed and external SSH repositories in the background. Disabled buttons now explain why an action is unavailable. The warranty and liability notice remains in the manual and no longer appears at sign-in. Reload open tabs after updating. No new Compose variables are required.
+
+Under **Archives**, browse an archive, select the files or folders and choose **Export selection (.tar.gz)**. The manager uses its verified repository access, including for external SSH repositories without a matching backup job. Restoring to a device still requires a matching job.
+
+The manager writes the compressed file to `/data/exports` in the background. Make sure the manager has enough space for the file. You can leave the page or reload it. Return to **Archives** with the same administrator account and choose **Download TAR.GZ**. The download is available for 30 minutes after completion and is removed after a full transfer. Choose **Cancel export** to stop a running task. Restarting the manager discards running and prepared exports. The original Borg archive stays intact.
+
 ## v1.5.8 — Warranty and liability
 
 The sign-in page and manual now explain warranty and liability limits. The backup upload form explains how it handles duplicate filenames. Reload open tabs after updating. No new Compose variables are required.

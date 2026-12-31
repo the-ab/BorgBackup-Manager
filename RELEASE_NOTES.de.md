@@ -1,5 +1,13 @@
 # Release Notes
 
+## v1.5.9 — TAR.GZ-Export aus SSH-Repositories
+
+Der Archivbrowser exportiert ausgewählte Dateien und Ordner aus verwalteten und externen SSH-Repositories im Hintergrund. Bei deaktivierten Schaltflächen zeigt er den Grund an. Der Hinweis zu Gewährleistung und Haftung bleibt in der Anleitung und entfällt auf der Loginseite. Nach dem Update offene Tabs einmal neu laden. Keine neuen Compose-Variablen erforderlich.
+
+Wähle unter **Archive** die Aktion **Inhalt durchsuchen**, markiere die gewünschten Pfade und wähle **Auswahl exportieren (.tar.gz)**. Für den Export genügt der geprüfte Repository-Zugang des Managers. Das gilt auch für externe SSH-Repositories ohne zugeordneten Backup-Job. Für die Wiederherstellung ist weiterhin ein eindeutig zugeordneter Job erforderlich.
+
+Der Manager schreibt die komprimierte Datei im Hintergrund nach `/data/exports`. Dafür muss auf dem Manager ausreichend Platz frei sein. Du kannst die Seite wechseln oder neu laden. Kehre mit demselben Administratorkonto zu **Archive** zurück und wähle **TAR.GZ herunterladen**. Ein fertiger Export ist 30 Minuten verfügbar und wird nach dem vollständigen Download entfernt. Mit **Export abbrechen** beendest du einen laufenden Auftrag. Bei einem Neustart des Managers gehen laufende und bereitgestellte Exporte verloren. Das Borg-Archiv bleibt erhalten.
+
 ## v1.5.8 — Gewährleistung und Haftung
 
 Die Anmeldung und die Anleitung enthalten jetzt einen Hinweis zu Gewährleistung und Haftung. Beim Hochladen von Backups erklärt die WebUI, wie sie mit gleichen Dateinamen umgeht. Nach dem Update offene Tabs einmal neu laden. Keine neuen Compose-Variablen erforderlich.
