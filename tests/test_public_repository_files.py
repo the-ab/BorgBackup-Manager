@@ -90,19 +90,12 @@ def test_runtime_directories_are_not_shipped_in_project_release():
     assert "Runtime directory must not be included" in audit
 
 
-def test_warranty_notice_is_available_on_sign_in_and_in_both_manuals():
-    import json
-    import re
-
+def test_warranty_notice_only_in_documentation():
     static = ROOT / "app/static"
     html = (static / "index.html").read_text(encoding="utf-8")
-    translations = (static / "i18n.js").read_text(encoding="utf-8")
     login = html.split('<form class="login-card"', 1)[1].split('</form>', 1)[0]
-    notice = login.split('<details class="login-notice">', 1)[1].split('</details>', 1)[0]
-    assert "<summary>Gewährleistung und Haftung</summary>" in notice
-    assert "<input" not in notice
-    for label in re.findall(r"<(?:summary|p)>([^<]+)</", notice):
-        assert json.dumps(label, ensure_ascii=False) + ": " in translations
+    assert "login-notice" not in html
+    assert "Apache License" not in login
     for lang, ext, title, exception, advice in [
         ("de", ".de.md", "Gewährleistung und Haftung", "Zwingendes Recht", "unabhängige Sicherungskopien"),
         ("en", ".md", "Warranty and liability", "Mandatory law", "independent copies"),
@@ -113,7 +106,7 @@ def test_warranty_notice_is_available_on_sign_in_and_in_both_manuals():
         assert manual.count('id="help-license"') == 1
         for phrase in (title, exception, advice, "Apache License 2.0"):
             assert phrase in readme and phrase in manual
-            assert phrase in (notice if lang == "de" else translations)
+        assert title not in login
         assert "assumes responsibility for" not in readme
         assert "übernimmt die Verantwortung für" not in readme
 
