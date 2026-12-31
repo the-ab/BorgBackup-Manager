@@ -1320,10 +1320,13 @@ def test_ssh_export_uses_only_manager_credentials_and_exact_selection(job, monke
                "external_known_hosts": "pinned-host"}
     monkeypatch.setattr("app.runner.get_repository_secret", lambda repository, field: secrets.get(field))
     destination = str(EXPORT_DIR / ".bbm-export-0123456789abcdef0123456789abcdef.tar.gz")
-    paths = ["mnt/Bücher & Fotos", "mnt/Leere Ordner"]
+    paths = ["mnt/Bücher & Fotos", "mnt/Leere Ordner", "mnt/Name "]
     cmd = archive_export_command(repo, "foreign", paths, destination)
     assert cmd.env["BORG_REPO"] == repo.location
-    assert cmd.argv[-4:] == ["::foreign", destination, *paths]
+    assert cmd.argv[-5:] == ["::foreign", destination, *paths]
+    for invalid in ("/mnt/file", "mnt/../file", "mnt//file", "-option", "."):
+        with pytest.raises(ValueError):
+            archive_export_command(repo, "foreign", [invalid], destination)
     assert "export-tar --tar-filter=gzip --strip-components 1" in cmd.preview
     assert cmd.manager_cache_repository_id == repo.id and cmd.stdin_controlled_cancel
     assert cmd.stdin_data and cmd.borg_extract

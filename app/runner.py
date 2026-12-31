@@ -29,7 +29,7 @@ from app.repository_io import Mount
 from app.restore_endpoint import BACKUP_ENDPOINT_KEY, DEVICE_ENDPOINTS_KEY, RESTORE_ENDPOINT_KEY, managed_ssh_options, parse_managed_endpoint, ssh_authority
 from app.restore_plan import RESTORE_PLAN
 from app.restore_rate import RESTORE_PROBE, RestoreMeter
-from app.schemas import validate_create_options
+from app.schemas import ArchiveExportIn, validate_create_options
 from app.vault import get_repository_secret, get_system_secret, load_repository_environment
 
 
@@ -2571,10 +2571,10 @@ exit "$bbm_restore_rc"
 
 
 def archive_export_command(repository: Repository, archive: str, paths: list[str], destination: str) -> Command:
-    archive = validate_archive_name(archive)
-    paths = _validate_archive_paths(paths, "Export")
-    if not paths or any(path == "." or str(PurePosixPath(path)) != path for path in paths):
-        raise ValueError("Select relative archive paths")
+    # Whitespace is part of an archive entry's name. Do not normalize
+    # selections using the free-text restore form's path parser.
+    selection = ArchiveExportIn(archive=archive, paths=paths)
+    archive, paths = selection.archive, selection.paths
     target = PurePosixPath(destination)
     if target.parent != PurePosixPath(EXPORT_DIR) or not re.fullmatch(r"\.bbm-export-[0-9a-f]{32}\.tar\.gz", target.name):
         raise ValueError("Invalid export destination")
