@@ -203,6 +203,8 @@ def test_export_failure_expiry_cancellation_and_restart_cleanup(monkeypatch, tmp
                     await asyncio.sleep(.01)
         if archive == "partial":
             return 1, "", "Include pattern 'foo' never matched."
+        if archive == "disconnect":
+            return 2, "", "Connection closed by remote host."
         if archive == "exception":
             raise ValueError("private diagnostic")
         if archive == "expire":
@@ -220,10 +222,12 @@ def test_export_failure_expiry_cancellation_and_restart_cleanup(monkeypatch, tmp
             return r.json()["id"]
 
         assert not orphan.exists() and other.exists()
-        for name in ["partial", "exception", "empty"]:
+        for name in ["partial", "exception", "empty", "disconnect"]:
             key = start(name)
             item = _await_export(client, auth, key, "failed")
             assert item["error"] and "private diagnostic" not in str(item)
+            if name == "disconnect":
+                assert "während des Exports" in item["error"]
             assert client.get(f"{base}/{key}/download", headers=auth).status_code == 409
             assert client.delete(f"{base}/{key}", headers=auth).status_code == 204
             assert list(tmp_path.iterdir()) == [other]

@@ -3823,6 +3823,9 @@ def _start_export(repository_id: int, data: ArchiveExportIn, owner: int) -> arch
                 raise HTTPException(400, "Mindestens ein ausgewählter Pfad fehlt im Archiv.")
             if "does not exist" in error and "Archive " in error:
                 raise HTTPException(404, "Das Archiv ist nicht mehr verfügbar.")
+            if ("connection closed by remote host" in error.lower()
+                    and path.is_file() and path.stat().st_size):
+                raise HTTPException(400, "Die SSH-Verbindung wurde während des Exports unterbrochen. Die unvollständige Datei wurde verworfen.")
             if "No space left on device" in error:
                 raise HTTPException(400, "Zu wenig Speicherplatz für die Exportdatei.")
             raise borg_operation_error(output, error, code)

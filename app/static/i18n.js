@@ -496,6 +496,7 @@
       "Auswahl exportieren (.tar.gz)": "Export selection (.tar.gz)",
       "Mindestens ein ausgewählter Pfad fehlt im Archiv.": "At least one selected path is missing from the archive.",
       "Das Archiv ist nicht mehr verfügbar.": "The archive is no longer available.",
+      "Die SSH-Verbindung wurde während des Exports unterbrochen. Die unvollständige Datei wurde verworfen.": "The SSH connection was interrupted during export. The incomplete file was discarded.",
       "Zu wenig Speicherplatz für die Exportdatei.": "Not enough space for the export file.",
       "Export nicht gefunden oder abgelaufen.": "Export not found or expired.",
       "Keine der ausgewählten Dateien oder Ordner wurde gefunden.": "None of the selected files or folders were found.",
